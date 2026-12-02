@@ -9,6 +9,7 @@ import {
   addExpenseOrPlan,
   updateExpenseOrPlan,
   deleteExpenseOrPlan,
+  addPlannedPurchaseToShopping,
 } from '../../api/budgetService';
 
 const money = value => `${Number(value || 0).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} ₴`;
@@ -40,6 +41,7 @@ export default function BudgetSection({ user }) {
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [syncingExpenseId, setSyncingExpenseId] = useState(null);
   const [error, setError] = useState('');
   const [budgetForm, setBudgetForm] = useState({ total_planned_budget: '', start_date: '', end_date: '', currency: 'UAH' });
   const [editingBudget, setEditingBudget] = useState(null);
@@ -48,6 +50,8 @@ export default function BudgetSection({ user }) {
       amount: '',
       category: 'Продукти',
       date: getLocalDate(),
+      entry_type: 'expense',
+      quantity: '1',
     });
   const [editingExpense, setEditingExpense] = useState(null);
   const [categoryForm, setCategoryForm] = useState({});
@@ -237,6 +241,8 @@ export default function BudgetSection({ user }) {
       amount: String(item.amount || ''),
       category: item.category || 'Продукти',
       date: dateInput(item.date),
+      entry_type: item.entry_type || 'expense',
+      quantity: String(item.quantity || 1),
     });
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -254,9 +260,11 @@ export default function BudgetSection({ user }) {
         amount: Number(expenseForm.amount),
         category: expenseForm.category || 'Загальні',
         date: `${expenseForm.date}T12:00:00`,
-        is_planned: editingExpense
-          ? Number(editingExpense.is_planned)
+        entry_type: expenseForm.entry_type,
+        quantity: expenseForm.entry_type === 'purchase'
+          ? Number(expenseForm.quantity)
           : 1,
+        is_planned: 1,
       };
 
       if (editingExpense) {
@@ -270,6 +278,8 @@ export default function BudgetSection({ user }) {
         amount: '',
         category: 'Продукти',
         date: getLocalDate(),
+        entry_type: 'expense',
+        quantity: '1',
       });
 
       setEditingExpense(null);
@@ -407,11 +417,13 @@ export default function BudgetSection({ user }) {
             </p>
           </div><span className="panel-icon">↗</span></div>
           <form className="form-stack" onSubmit={submitExpense}>
+            <label>Тип плану<select value={expenseForm.entry_type} disabled={!!editingExpense} onChange={e => setExpenseForm(v => ({ ...v, entry_type: e.target.value, quantity: '1' }))}><option value="expense">Звичайна запланована витрата</option><option value="purchase">Покупка товару для Shopping</option></select></label>
             <label>Назва витрати<input value={expenseForm.title} onChange={e => setExpenseForm(v => ({ ...v, title: e.target.value }))} placeholder="Наприклад, продукти" required /></label>
             <div className="form-two-columns">
-              <label>Сума<input type="number" min="0.01" step="0.01" value={expenseForm.amount} onChange={e => setExpenseForm(v => ({ ...v, amount: e.target.value }))} required /></label>
+              <label>{expenseForm.entry_type === 'purchase' ? 'Орієнтовна ціна за одиницю' : 'Сума'}<input type="number" min="0.01" step="0.01" value={expenseForm.amount} onChange={e => setExpenseForm(v => ({ ...v, amount: e.target.value }))} required /></label>
               <label>Дата<input type="date" value={expenseForm.date} onChange={e => setExpenseForm(v => ({ ...v, date: e.target.value }))} required /></label>
             </div>
+            {expenseForm.entry_type === 'purchase' && <label>Кількість товару<input type="number" min="1" step="1" value={expenseForm.quantity} onChange={e => setExpenseForm(v => ({ ...v, quantity: e.target.value }))} required /></label>}
             <label>Категорія<select value={expenseForm.category} onChange={e => setExpenseForm(v => ({ ...v, category: e.target.value }))}>{['Продукти','Комунальні послуги','Транспорт','Здоров’я','Освіта','Розваги','Одяг','Інше'].map(x => <option key={x}>{x}</option>)}</select></label>
             <button className="button button-primary" disabled={busy || !budgets.length}>
               {busy
@@ -443,6 +455,31 @@ export default function BudgetSection({ user }) {
         </section>
       </div>
 
+      {(selected || isAllPeriods) && (
+        <section className="panel">
+          <div className="panel-heading"><div><h2>Витрати та плани</h2><p>Фактичні витрати й заплановані операції за вибраний період.</p></div><span className="count-pill">{displayedExpenses.length}</span></div>
+          {displayedExpenses.length === 0 ? <div className="empty-state">За цей період витрат і планів поки немає.</div> : (
+            <div className="shopping-items">
+              {[...displayedExpenses].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0)).map(item => {
+                const planned = Number(item.is_planned) === 1;
+                const isPurchase = item.entry_type === 'purchase';
+                return <article className="shopping-item" key={item.id}>
+                  <div className="shopping-item-main"><span className="item-check">{planned ? '◷' : '✓'}</span><div><strong>{item.title}</strong><div className="item-meta"><span>{item.category || 'Загальні'}</span><span>{dateInput(item.date)}</span><span>{isPurchase ? `Покупка · ${item.quantity || 1} шт.` : planned ? 'План' : 'Фактична витрата'}</span></div></div></div>
+                  <div className="shopping-item-price"><strong>{money(Number(item.amount || 0) * (isPurchase ? Number(item.quantity || 1) : 1))}</strong><small>{isPurchase ? 'Орієнтовна сума' : planned ? 'Заплановано' : 'Витрачено'}</small></div>
+                  <div className="shopping-item-actions">
+                    {planned && <>
+                      {isPurchase && !item.shopping_item_id && <button className="button button-secondary button-small" disabled={busy || syncingExpenseId === item.id} onClick={async () => { setSyncingExpenseId(item.id); setError(''); try { await addPlannedPurchaseToShopping(item.id); await load(); } catch (e) { setError(e.message); } finally { setSyncingExpenseId(null); } }}>{syncingExpenseId === item.id ? 'Надсилання…' : 'До Shopping'}</button>}
+                      {isPurchase && item.shopping_item_id && <span className="status-pill done">У Shopping</span>}
+                      <button className="icon-button" title="Редагувати план" onClick={() => startEditExpense(item)}>✎</button>
+                      <button className="icon-button danger-text" title="Видалити план" disabled={busy} onClick={async () => { if (window.confirm(`Видалити план «${item.title}»?`)) { try { await deleteExpenseOrPlan(item.id); if (editingExpense?.id === item.id) setEditingExpense(null); await load(); } catch (e) { setError(e.message); } } }}>×</button>
+                    </>}
+                  </div>
+                </article>;
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {(selected || isAllPeriods) && (
         <section className="panel">
