@@ -128,8 +128,17 @@ def calculate_budget_summary(
         0
     )
 
+    def planned_value(expense):
+        # Для товарного плану amount — ціна за одиницю.
+        quantity = (
+            float(expense.quantity or 1)
+            if expense.entry_type == "purchase"
+            else 1.0
+        )
+        return float(expense.amount or 0) * quantity
+
     total_planned_expenses = sum(
-        (expense.amount for expense in planned_expenses),
+        (planned_value(expense) for expense in planned_expenses),
         0
     )
 
@@ -159,7 +168,7 @@ def calculate_budget_summary(
             category = OTHER_CATEGORY
 
         if int(expense.is_planned) == 1:
-            planned_by_category[category] += expense.amount
+            planned_by_category[category] += planned_value(expense)
         else:
             spent_by_category[category] += expense.amount
 
