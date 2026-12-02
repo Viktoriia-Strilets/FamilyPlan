@@ -64,3 +64,10 @@ export async function deleteExpenseOrPlan(id) {
     headers: getHeaders(false),
   }));
 }
+
+export async function addPlannedPurchaseToShopping(id) {
+  return handleResponse(await fetch(`${API_URL}/budgets/expenses/${id}/add-to-shopping`, {
+    method: 'POST',
+    headers: getHeaders(false),
+  }));
+}
