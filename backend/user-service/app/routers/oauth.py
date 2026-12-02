@@ -12,7 +12,7 @@ from jose import jwt, JWTError
 
 from app.core.oauth import oauth
 from app.core.security import (
-    create_access_token,
+    create_user_access_token,
     get_password_hash
 )
 from app.core.config import SECRET_KEY, ALGORITHM
@@ -224,12 +224,7 @@ async def google_callback(
         if oauth_account:
             user = oauth_account.user
 
-            access_token = create_access_token({
-                "sub": user.email,
-                "username": user.username,
-                "role": user.role,
-                "family_id": user.family_id
-            })
+            access_token = create_user_access_token(user)
 
             return make_frontend_redirect(
                 access_token=access_token
@@ -411,12 +406,7 @@ def complete_google_registration(
         db.rollback()
         raise
 
-    access_token = create_access_token({
-        "sub": user.email,
-        "username": user.username,
-        "role": user.role,
-        "family_id": user.family_id
-    })
+    access_token = create_user_access_token(user)
 
     return {
         "access_token": access_token,

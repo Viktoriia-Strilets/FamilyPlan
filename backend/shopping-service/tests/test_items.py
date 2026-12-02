@@ -1,3 +1,4 @@
+from unittest.mock import patch
 # =====================================================
 # 1. ОТРИМАННЯ СПИСКУ ПОКУПОК
 # =====================================================
@@ -573,3 +574,156 @@ def test_two_members_of_same_family_share_shopping_list(
 
     assert final_response.status_code == 200
     assert final_response.json()[0]["name"] == "Молоко 2.5%"
+def test_edit_purchased_item_success(client, family_headers):
+    create_response = client.post(
+        "/items",
+        headers=family_headers,
+        json={
+            "name": "Молоко",
+            "category": "Продукти",
+            "estimated_price": 50
+        }
+    )
+
+    item_id = create_response.json()["id"]
+
+    buy_response = client.patch(
+        f"/items/{item_id}/buy",
+        headers=family_headers,
+        json={"actual_price": 54}
+    )
+
+    assert buy_response.status_code == 200
+
+    with patch(
+        "app.routers.items.publish_purchase_updated",
+        return_value=True
+    ) as publisher:
+        response = client.patch(
+            f"/items/{item_id}/purchase",
+            headers=family_headers,
+            json={
+                "actual_price": 60,
+                "category": "Побутова хімія",
+                "purchase_date": "2026-12-01T12:00:00Z"
+            }
+        )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["is_purchased"] is True
+    assert float(data["actual_price"]) == 60
+    assert data["category"] == "Побутова хімія"
+    assert data["purchased_at"].startswith("2026-12-01T12:00:00")
+
+    publisher.assert_called_once()
+
+    args = publisher.call_args.args
+
+    assert args[0].id == item_id
+    assert float(args[2]) == 60
+
+
+def test_edit_purchased_item_without_changes(client, family_headers):
+    create_response = client.post(
+        "/items",
+        headers=family_headers,
+        json={"name": "Хліб", "estimated_price": 30}
+    )
+
+    item_id = create_response.json()["id"]
+
+    client.patch(
+        f"/items/{item_id}/buy",
+        headers=family_headers,
+        json={"actual_price": 35}
+    )
+
+    response = client.patch(
+        f"/items/{item_id}/purchase",
+        headers=family_headers,
+        json={}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Необхідно вказати хоча б одне поле для редагування"
+    )
+
+
+def test_cannot_edit_unpurchased_item(client, family_headers):
+    create_response = client.post(
+        "/items",
+        headers=family_headers,
+        json={"name": "Хліб"}
+    )
+
+    item_id = create_response.json()["id"]
+
+    response = client.patch(
+        f"/items/{item_id}/purchase",
+        headers=family_headers,
+        json={"category": "Продукти"}
+    )
+
+    assert response.status_code == 400
+
+
+def test_family_cannot_edit_other_family_purchase(
+    client,
+    family_headers,
+    second_family_headers
+):
+    create_response = client.post(
+        "/items",
+        headers=family_headers,
+        json={
+            "name": "Молоко",
+            "estimated_price": 50
+        }
+    )
+
+    item_id = create_response.json()["id"]
+
+    client.patch(
+        f"/items/{item_id}/buy",
+        headers=family_headers,
+        json={"actual_price": 55}
+    )
+
+    response = client.patch(
+        f"/items/{item_id}/purchase",
+        headers=second_family_headers,
+        json={"actual_price": 60}
+    )
+
+    assert response.status_code == 404
+
+
+def test_edit_purchased_item_invalid_price(client, family_headers):
+    create_response = client.post(
+        "/items",
+        headers=family_headers,
+        json={
+            "name": "Хліб",
+            "estimated_price": 30
+        }
+    )
+
+    item_id = create_response.json()["id"]
+
+    client.patch(
+        f"/items/{item_id}/buy",
+        headers=family_headers,
+        json={"actual_price": 35}
+    )
+
+    response = client.patch(
+        f"/items/{item_id}/purchase",
+        headers=family_headers,
+        json={"actual_price": -10}
+    )
+
+    assert response.status_code == 422

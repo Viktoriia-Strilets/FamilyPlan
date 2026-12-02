@@ -85,11 +85,12 @@ def test_new_head_is_assigned_when_previous_head_is_deleted(
     client,
     db_session,
     create_family,
-    create_admin,
 ):
-    """Якщо видалити голову, іншому учаснику автоматично призначається ця роль."""
+    """Після видалення акаунта голови іншому учаснику призначається ця роль."""
+
     family = create_family("DeleteHeadFam", "DH123")
 
+    # Реєструємо голову.
     client.post(
         "/users/register",
         json={
@@ -100,6 +101,7 @@ def test_new_head_is_assigned_when_previous_head_is_deleted(
         },
     )
 
+    # Реєструємо учасника.
     client.post(
         "/users/register",
         json={
@@ -110,34 +112,29 @@ def test_new_head_is_assigned_when_previous_head_is_deleted(
         },
     )
 
-    head = (
-        db_session.query(models.UserModel)
-        .filter(models.UserModel.email == "mh@dh.com")
-        .first()
-    )
-
-    # Створюємо адміністратора.
-    create_admin(email="admin@familyplan.com", password="pass")
-
-    admin_login = client.post(
+    # Авторизуємо голову.
+    head_login = client.post(
         "/users/login",
         json={
-            "email": "admin@familyplan.com",
-            "password": "pass",
+            "email": "mh@dh.com",
+            "password": "password123",
         },
     )
 
-    admin_token = admin_login.json()["access_token"]
+    head_token = head_login.json()["access_token"]
+    head_id = head_login.json()["user_id"]
 
-    # Адміністратор видаляє голову.
+    # Голова видаляє власний акаунт.
     delete_response = client.delete(
-        f"/users/{head.id}",
-        headers={"Authorization": f"Bearer {admin_token}"},
+        f"/users/{head_id}",
+        headers={
+            "Authorization": f"Bearer {head_token}"
+        },
     )
 
     assert delete_response.status_code == 200
 
-    # Перевіряємо призначення нового голови.
+    # Перевіряємо, що іншому учаснику призначено роль голови.
     new_head = (
         db_session.query(models.UserModel)
         .filter(

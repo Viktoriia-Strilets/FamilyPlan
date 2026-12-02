@@ -1,3 +1,5 @@
+from app import models
+
 def test_unauthorized_user_cannot_get_families(client):
     response = client.get("/families")
 
@@ -154,3 +156,125 @@ def test_registration_with_invalid_invite_code(client):
     assert response.json()["detail"] == (
         "Родину з таким кодом запрошення не знайдено"
     )
+
+def test_admin_cannot_get_users(
+    client,
+    create_admin,
+):
+    create_admin(
+        email="admin-users@test.com",
+        password="AdminPassword123",
+    )
+
+    login = client.post(
+        "/users/login",
+        json={
+            "email": "admin-users@test.com",
+            "password": "AdminPassword123",
+        },
+    )
+
+    headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.get("/users", headers=headers)
+
+    assert response.status_code == 403
+
+
+def test_admin_cannot_get_regular_families_route(
+    client,
+    create_admin,
+):
+    create_admin(
+        email="admin-families@test.com",
+        password="AdminPassword123",
+    )
+
+    login = client.post(
+        "/users/login",
+        json={
+            "email": "admin-families@test.com",
+            "password": "AdminPassword123",
+        },
+    )
+
+    headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.get("/families", headers=headers)
+
+    assert response.status_code == 403
+
+
+def test_admin_cannot_delete_individual_user(
+    client,
+    db_session,
+    create_admin,
+    test_user,
+):
+    create_admin(
+        email="admin-delete@test.com",
+        password="AdminPassword123",
+    )
+
+    login = client.post(
+        "/users/login",
+        json={
+            "email": "admin-delete@test.com",
+            "password": "AdminPassword123",
+        },
+    )
+
+    headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.delete(
+        f"/users/{test_user.id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+
+    # Перевіряємо через тестову базу, що користувач залишився.
+    user = (
+        db_session.query(models.UserModel)
+        .filter(models.UserModel.id == test_user.id)
+        .first()
+    )
+
+    assert user is not None
+
+
+def test_admin_can_update_own_profile(
+    client,
+    create_admin,
+):
+    admin = create_admin(
+        email="admin-profile@test.com",
+        password="AdminPassword123",
+    )
+
+    login = client.post(
+        "/users/login",
+        json={
+            "email": "admin-profile@test.com",
+            "password": "AdminPassword123",
+        },
+    )
+
+    headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.put(
+        f"/users/{admin.id}",
+        json={"username": "UpdatedAdmin"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["username"] == "UpdatedAdmin"

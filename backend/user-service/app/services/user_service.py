@@ -87,7 +87,10 @@ def register_user(db: Session, user_data):
 
 def get_users(db: Session, current_user: UserModel):
     if current_user.role == "admin":
-        return db.query(UserModel).all()
+        raise HTTPException(
+            status_code=403,
+            detail="Адміністратор не має доступу до списку окремих користувачів"
+        )
 
     return (
         db.query(UserModel)

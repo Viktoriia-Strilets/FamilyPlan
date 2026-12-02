@@ -59,3 +59,65 @@
 .report-row > strong { font-size: 12px; }
 @media (max-width: 760px) { .shopping-item { align-items: flex-start; flex-wrap: wrap; } .shopping-item-actions { width: 100%; justify-content: flex-end; } .shopping-summary { gap: 8px; padding: 13px; } .shopping-summary strong { font-size: 14px; } }
 @media (max-width: 460px) { .auth-card { padding: 25px 20px; } .shopping-summary { grid-template-columns: 1fr 1fr; } .shopping-summary div:last-child { grid-column: 1 / -1; } .list-toolbar { align-items: stretch; flex-direction: column; } .segmented-tabs { width: 100%; } .list-toolbar select { width: 100%; } }
+
+
+/* Бюджет за категоріями */
+.category-budget-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.category-budget-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.category-budget-grid input {
+  width: 100%;
+}
+
+.category-budget-grid + .panel-title-row {
+  margin-top: 8px;
+}
+
+@media (min-width: 900px) {
+  .category-budget-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 460px) {
+  .category-budget-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.category-budget-toggle {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.category-budget-toggle:hover {
+  opacity: 0.85;
+}
+
+.category-budget-arrow {
+  font-size: 14px;
+  color: var(--text-secondary);
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+  margin-left: 12px;
+}

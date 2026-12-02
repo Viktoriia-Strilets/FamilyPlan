@@ -16,6 +16,9 @@ def seed_super_admin():
     try:
         from app.core.config import ADMIN_EMAIL, ADMIN_USERNAME, ADMIN_PASSWORD
 
+        if not ADMIN_PASSWORD:
+            return
+
         existing_admin = (
             db.query(UserModel)
             .filter(UserModel.email == ADMIN_EMAIL)
@@ -68,3 +71,9 @@ app.include_router(oauth.router)
 @app.get("/")
 def root():
     return {"message": "User Service is running"}
+
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}

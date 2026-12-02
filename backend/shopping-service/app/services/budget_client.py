@@ -1,13 +1,32 @@
+"""HTTP-клієнт до Budget Service (синхронні операції, що потребують відповіді)."""
+
 import os
+
 import httpx
 
+BUDGET_SERVICE_URL = os.getenv("BUDGET_SERVICE_URL", "http://budget-service:8000")
 
-BUDGET_SERVICE_URL = os.getenv(
-    "BUDGET_SERVICE_URL",
-    "http://budget-service:8000"
-)
 
-INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
+async def _post(path: str, payload: dict) -> dict:
+    api_key = os.getenv("INTERNAL_API_KEY", "")
+    if not api_key:
+        raise RuntimeError("INTERNAL_API_KEY не налаштований")
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            f"{BUDGET_SERVICE_URL}{path}",
+            json=payload,
+            headers={"X-Internal-Api-Key": api_key},
+        )
+
+    if response.status_code >= 400:
+        try:
+            detail = response.json().get("detail", "Помилка Budget Service")
+        except (ValueError, AttributeError):
+            detail = "Помилка Budget Service"
+        raise RuntimeError(str(detail))
+
+    return response.json()
 
 
 async def send_purchase_to_budget(
@@ -18,45 +37,21 @@ async def send_purchase_to_budget(
     title: str,
     amount: float,
     category: str,
-    date: str
+    date: str,
 ):
-    if not INTERNAL_API_KEY:
-        raise RuntimeError(
-            "INTERNAL_API_KEY не налаштований"
-        )
-
-    payload = {
-        "purchase_id": purchase_id,
-        "family_id": family_id,
-        "email": email,
-        "username": username,
-        "title": title,
-        "amount": amount,
-        "category": category,
-        "date": date
-    }
-
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        response = await client.post(
-            f"{BUDGET_SERVICE_URL}/budgets/expenses/from-shopping",
-            json=payload,
-            headers={
-                "X-Internal-Api-Key": INTERNAL_API_KEY
-            }
-        )
-
-        if response.status_code >= 400:
-            try:
-                detail = response.json().get(
-                    "detail",
-                    "Помилка Budget Service"
-                )
-            except (ValueError, AttributeError):
-                detail = "Помилка Budget Service"
-
-            raise RuntimeError(str(detail))
-
-        return response.json()
+    return await _post(
+        "/budgets/expenses/from-shopping",
+        {
+            "purchase_id": purchase_id,
+            "family_id": family_id,
+            "email": email,
+            "username": username,
+            "title": title,
+            "amount": amount,
+            "category": category,
+            "date": date,
+        },
+    )
 
 
 async def complete_planned_expense(
@@ -64,42 +59,15 @@ async def complete_planned_expense(
     purchase_id: int,
     family_id: int,
     amount: float,
-    date: str
+    date: str,
 ):
-    if not INTERNAL_API_KEY:
-        raise RuntimeError(
-            "INTERNAL_API_KEY не налаштований"
-        )
-
-    payload = {
-        "expense_id": expense_id,
-        "purchase_id": purchase_id,
-        "family_id": family_id,
-        "amount": amount,
-        "date": date
-    }
-
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        response = await client.post(
-            (
-                f"{BUDGET_SERVICE_URL}"
-                "/budgets/expenses/complete-planned-from-shopping"
-            ),
-            json=payload,
-            headers={
-                "X-Internal-Api-Key": INTERNAL_API_KEY
-            }
-        )
-
-        if response.status_code >= 400:
-            try:
-                detail = response.json().get(
-                    "detail",
-                    "Помилка Budget Service"
-                )
-            except (ValueError, AttributeError):
-                detail = "Помилка Budget Service"
-
-            raise RuntimeError(str(detail))
-
-        return response.json()
+    return await _post(
+        "/budgets/expenses/complete-planned-from-shopping",
+        {
+            "expense_id": expense_id,
+            "purchase_id": purchase_id,
+            "family_id": family_id,
+            "amount": amount,
+            "date": date,
+        },
+    )

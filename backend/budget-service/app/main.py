@@ -1,9 +1,13 @@
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.database import Base, engine
 from app.routers import budgets, expenses
+from app.messaging.consumer import start_consumer
 
 
 app = FastAPI(
@@ -28,6 +32,13 @@ app.include_router(expenses.router)
 @app.on_event("startup")
 def startup_event():
     Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE expenses ADD COLUMN IF NOT EXISTS user_email VARCHAR"
+            ))
+    if os.getenv("DISABLE_RABBITMQ_CONSUMER", "false").lower() != "true":
+        start_consumer()
 
 
 @app.get("/health")

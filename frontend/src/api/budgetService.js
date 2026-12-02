@@ -24,6 +24,16 @@ export async function updateBudget(id, data) {
   }));
 }
 
+
+export async function updateBudgetCategories(id, categories) {
+  return handleResponse(await fetch(`${API_URL}/budgets/${id}/categories`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify({ categories }),
+  }));
+}
+
+
 export async function deleteBudget(id) {
   return handleResponse(await fetch(`${API_URL}/budgets/${id}`, {
     method: 'DELETE',

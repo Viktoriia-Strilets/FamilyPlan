@@ -1,29 +1,27 @@
-
 import os
-import secrets
+import httpx
 
-from datetime import datetime, timezone
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.auth import get_current_user
 from app.database import get_db
 from app.services.budget_service import normalize_dt
-from app.models import UserModel
+from app.messaging import publisher
 
 router = APIRouter(
     prefix="/budgets/expenses",
     tags=["Expenses"]
 )
 
-
 @router.post("", response_model=schemas.ExpenseResponse)
 def add_expense_or_plan(
     data: schemas.ExpenseCreate,
     db: Session = Depends(get_db),
-    current_user: models.UserModel = Depends(get_current_user)
+    current_user = Depends(get_current_user)
 ):
     if not current_user.family_id:
         raise HTTPException(
@@ -35,6 +33,12 @@ def add_expense_or_plan(
         raise HTTPException(
             status_code=400,
             detail="Сума витрати повинна бути більшою за нуль"
+        )
+
+    if data.entry_type == "purchase" and data.is_planned != 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Запланована покупка повинна мати статус плану"
         )
 
     expense_date = normalize_dt(data.date or datetime.utcnow())
@@ -65,9 +69,12 @@ def add_expense_or_plan(
         budget_id=selected_budget.id,
         user_id=current_user.id,
         username=current_user.username,
+        user_email=current_user.email,
         title=data.title.strip(),
         amount=data.amount,
-        category=data.category or "Загальні",
+        category=(data.category or "Загальні").strip(),
+        entry_type=data.entry_type,
+        quantity=data.quantity,
         is_planned=data.is_planned,
         date=expense_date
     )
@@ -84,6 +91,17 @@ def add_expense_or_plan(
             detail="Не вдалося додати витрату або план"
         )
 
+    if int(expense.is_planned or 0) == 1:
+        publisher.publish_budget_plan(
+            "budget.plan.created",
+            expense,
+            current_user.family_id,
+        )
+    else:
+        publisher.publish_expense_created(
+            expense,
+            current_user.family_id,
+        )
     return expense
 
 
@@ -91,7 +109,7 @@ def add_expense_or_plan(
 def delete_expense_or_plan(
     expense_id: int,
     db: Session = Depends(get_db),
-    current_user: models.UserModel = Depends(get_current_user)
+    current_user = Depends(get_current_user)
 ):
     if not current_user.family_id:
         raise HTTPException(
@@ -123,9 +141,38 @@ def delete_expense_or_plan(
                 "Змініть або видаліть відповідну покупку."
             )
         )
+    was_planned = int(expense.is_planned or 0) == 1
+    deleted_plan = {
+        "expense_id": expense.id,
+        "family_id": current_user.family_id,
+        "user_id": expense.user_id,
+        "username": expense.username,
+        "email": expense.user_email,
+        "title": expense.title,
+        "amount": float(expense.amount),
+        "category": expense.category or "Загальні",
+        "date": expense.date.isoformat() if expense.date else None,
+        "entry_type": expense.entry_type or "expense",
+        "quantity": float(expense.quantity or 1),
+        "shopping_item_id": expense.shopping_item_id,
+    } if was_planned else None
     try:
         db.delete(expense)
         db.commit()
+
+        if was_planned:
+            publisher.publish_event(
+                "budget.plan.deleted",
+                deleted_plan,
+            )
+        else:
+            publisher.publish_event(
+                "budget.expense.deleted",
+                {
+                    "expense_id": expense_id,
+                    "family_id": current_user.family_id,
+                },
+            )
 
     except Exception:
         db.rollback()
@@ -138,194 +185,126 @@ def delete_expense_or_plan(
         "message": "Витрату або план успішно видалено"
     }
 
-@router.post(
-    "/from-shopping",
-    response_model=schemas.ExpenseResponse
-)
-def create_expense_from_shopping(
-    data: schemas.ShoppingPurchaseCreate,
+@router.post("/{expense_id}/add-to-shopping")
+async def add_planned_purchase_to_shopping(
+    expense_id: int,
     db: Session = Depends(get_db),
-    x_internal_api_key: str = Header(default="")
+    current_user=Depends(get_current_user)
 ):
-    expected_key = os.getenv("INTERNAL_API_KEY", "")
-
-    if not expected_key or not secrets.compare_digest(
-        x_internal_api_key,
-        expected_key
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Доступ заборонено"
-        )
-
-    if data.amount <= 0:
+    if not current_user.family_id:
         raise HTTPException(
             status_code=400,
-            detail="Сума покупки повинна бути більшою за нуль"
+            detail="Користувач не належить до жодної родини"
         )
 
-    # Перевірка на повторну покупку.
-    existing_expense = db.query(
-        models.ExpenseModel
-    ).filter(
-        models.ExpenseModel.source_purchase_id == data.purchase_id
-    ).first()
-
-    if existing_expense:
-        return existing_expense
-
-    # Перевірка або створення користувача в локальній БД.
-    user = db.query(UserModel).filter(
-        UserModel.email == data.email
-    ).first()
-
-    if not user:
-        user = UserModel(
-            email=data.email,
-            username=data.username,
-            family_id=data.family_id
+    expense = (
+        db.query(models.ExpenseModel)
+        .join(
+            models.FamilyBudgetModel,
+            models.ExpenseModel.budget_id
+            == models.FamilyBudgetModel.id
         )
-        db.add(user)
-        db.flush()
-    else:
-        user.username = data.username
-        user.family_id = data.family_id
-
-    # Приводимо дату до UTC без timezone,
-    # оскільки в бюджетній БД використовується DateTime без timezone.
-    expense_date = data.date
-
-    if expense_date.tzinfo is not None:
-        expense_date = expense_date.astimezone(
-            timezone.utc
-        ).replace(tzinfo=None)
-
-    # Знаходимо бюджетний період родини.
-    matching_budget = db.query(
-        models.FamilyBudgetModel
-    ).filter(
-        models.FamilyBudgetModel.family_id == data.family_id,
-        models.FamilyBudgetModel.start_date <= expense_date,
-        models.FamilyBudgetModel.end_date >= expense_date
-    ).first()
-
-    if not matching_budget:
-        raise HTTPException(
-            status_code=400,
-            detail="На дату покупки не знайдено бюджетного періоду"
+        .filter(
+            models.ExpenseModel.id == expense_id,
+            models.FamilyBudgetModel.family_id
+            == current_user.family_id
         )
-
-    expense = models.ExpenseModel(
-        budget_id=matching_budget.id,
-        user_id=user.id,
-        username=user.username,
-        title=data.title,
-        amount=data.amount,
-        category=data.category or "Загальні",
-        is_planned=0,
-        date=expense_date,
-        source_purchase_id=data.purchase_id
+        .first()
     )
-
-    try:
-        db.add(expense)
-        db.commit()
-        db.refresh(expense)
-
-    except Exception:
-        db.rollback()
-
-        # Перевіряємо, чи інший паралельний запит
-        # уже створив витрату для цієї покупки.
-        existing_expense = db.query(
-            models.ExpenseModel
-        ).filter(
-            models.ExpenseModel.source_purchase_id == data.purchase_id
-        ).first()
-
-        if existing_expense:
-            return existing_expense
-
-        raise HTTPException(
-            status_code=500,
-            detail="Не вдалося створити витрату з покупки"
-        )
-
-    return expense
-
-
-@router.post("/complete-planned-from-shopping")
-def complete_planned_expense_from_shopping(
-    data: schemas.PlannedExpensePurchaseUpdate,
-    internal_key: str = Header(
-        default="",
-        alias="X-Internal-Api-Key"
-    ),
-    db: Session = Depends(get_db)
-):
-    expected_key = os.getenv("INTERNAL_API_KEY", "")
-
-    if (
-        not expected_key
-        or not internal_key
-        or not secrets.compare_digest(internal_key, expected_key)
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Недійсний внутрішній API-ключ"
-        )
-
-    expense = db.query(models.ExpenseModel).join(
-        models.FamilyBudgetModel,
-        models.ExpenseModel.budget_id == models.FamilyBudgetModel.id
-    ).filter(
-        models.ExpenseModel.id == data.expense_id,
-        models.FamilyBudgetModel.family_id == data.family_id
-    ).first()
 
     if not expense:
         raise HTTPException(
             status_code=404,
-            detail="Заплановану витрату не знайдено"
+            detail="Бюджетний план не знайдено"
         )
 
-    # Повторний запит після успішної операції не створює дублікат.
-    if int(expense.is_planned) == 0:
-        if expense.source_purchase_id == data.purchase_id:
-            return expense
-
-        raise HTTPException(
-            status_code=409,
-            detail="Ця витрата вже була завершена іншою покупкою"
-        )
-
-    if expense.source_purchase_id is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Запланована витрата вже пов'язана з покупкою"
-        )
-
-    expense_date = normalize_dt(data.date)
-
-    matching_budget = db.query(
-        models.FamilyBudgetModel
-    ).filter(
-        models.FamilyBudgetModel.family_id == data.family_id,
-        models.FamilyBudgetModel.start_date <= expense_date,
-        models.FamilyBudgetModel.end_date >= expense_date
-    ).first()
-
-    if not matching_budget:
+    if int(expense.is_planned or 0) != 1:
         raise HTTPException(
             status_code=400,
-            detail="На дату покупки немає бюджетного періоду родини"
+            detail="До списку покупок можна додати лише заплановану покупку"
         )
 
-    expense.budget_id = matching_budget.id
-    expense.amount = data.amount
-    expense.date = expense_date
-    expense.is_planned = 0
-    expense.source_purchase_id = data.purchase_id
+    if expense.entry_type != "purchase":
+        raise HTTPException(
+            status_code=400,
+            detail="Цей план не є покупкою товару"
+        )
+
+    if expense.shopping_item_id is not None:
+        return {
+            "message": "Цю покупку вже додано до списку",
+            "shopping_item_id": expense.shopping_item_id,
+            "expense": expense,
+        }
+
+    quantity = float(expense.quantity or 1)
+
+    if quantity <= 0 or not quantity.is_integer():
+        raise HTTPException(
+            status_code=400,
+            detail="Кількість товару повинна бути додатним цілим числом"
+        )
+
+    internal_api_key = os.getenv("INTERNAL_API_KEY")
+    shopping_service_url = os.getenv(
+        "SHOPPING_SERVICE_URL",
+        "http://shopping-service:8000"
+    )
+
+    if not internal_api_key:
+        raise HTTPException(
+            status_code=500,
+            detail="Не налаштовано внутрішній API-ключ"
+        )
+
+    payload = {
+        "expense_id": expense.id,
+        "family_id": current_user.family_id,
+        "user_id": expense.user_id,
+        "username": expense.username,
+        "email": expense.user_email,
+        "title": expense.title,
+        "quantity": int(quantity),
+        "amount": float(expense.amount),
+        "category": expense.category or "Загальні",
+        "planned_date": (
+            expense.date.isoformat()
+            if expense.date else None
+        ),
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{shopping_service_url}/internal/items/from-budget",
+                json=payload,
+                headers={
+                    "X-Internal-Api-Key": internal_api_key
+                }
+            )
+
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=502,
+                detail="Shopping Service не зміг додати товар до списку"
+            )
+
+        result = response.json()
+        shopping_item_id = result.get("id")
+
+        if not shopping_item_id:
+            raise HTTPException(
+                status_code=502,
+                detail="Shopping Service повернув некоректну відповідь"
+            )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=503,
+            detail="Shopping Service тимчасово недоступний"
+        )
+
+    expense.shopping_item_id = shopping_item_id
 
     try:
         db.commit()
@@ -334,7 +313,15 @@ def complete_planned_expense_from_shopping(
         db.rollback()
         raise HTTPException(
             status_code=500,
-            detail="Не вдалося оновити заплановану витрату"
+            detail=(
+                "Товар створено у Shopping, "
+                "але не вдалося зберегти зв'язок із бюджетним планом. "
+                "Повторний запит не повинен створити дублікат."
+            )
         )
 
-    return expense
+    return {
+        "message": "Покупку успішно додано до списку покупок",
+        "shopping_item_id": shopping_item_id,
+        "expense": expense,
+    }

@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models import FamilyModel, UserModel
-
+from app.messaging.publisher import publish_family_deleted
 
 def create_family(db: Session, name: str):
     existing = (
@@ -66,8 +66,14 @@ def update_family(db: Session, family_id: int, name: str):
 def delete_family(db: Session, family_id: int):
     family = get_family_by_id(db, family_id)
 
+    # Зберігаємо ID до видалення ORM-об'єкта
+    deleted_family_id = family.id
+
     db.delete(family)
     db.commit()
+
+    # Публікуємо подію лише після успішного видалення з БД
+    publish_family_deleted(deleted_family_id)
 
     return {"message": "Родину успішно видалено"}
 

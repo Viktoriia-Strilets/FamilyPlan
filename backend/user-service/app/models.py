@@ -54,6 +54,13 @@ class UserModel(Base):
         "FamilyModel",
         back_populates="users"
     )
+
+    oauth_accounts = relationship(
+        "OAuthAccountModel",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True
+    )
     @property
     def has_password(self):
         return bool(self.password_hash)
@@ -74,7 +81,10 @@ class OAuthAccountModel(Base):
     provider = Column(String, nullable=False)
     provider_user_id = Column(String, nullable=False)
     email = Column(String, nullable=True)
-    user = relationship("UserModel", backref="oauth_accounts")
+    user = relationship(
+        "UserModel",
+        back_populates="oauth_accounts"
+    )
 
 
     __table_args__ = (

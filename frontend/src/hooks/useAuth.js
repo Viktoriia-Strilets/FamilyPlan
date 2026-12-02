@@ -7,7 +7,7 @@ import {
   getGoogleLinkUrl,
 } from '../api/authService';
 import { getCurrentUser, getUsers, updateUser, deleteUser } from '../api/userService';
-import { getFamilies, createFamily, updateFamily, deleteFamily } from '../api/familyService';
+import { getFamilies, updateFamily, getFamilyMembers, deleteFamily } from '../api/familyService';
 
 
 const emptyUser = {

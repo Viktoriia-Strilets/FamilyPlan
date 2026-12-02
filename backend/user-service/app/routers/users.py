@@ -1,5 +1,4 @@
 
-from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -8,8 +7,7 @@ from app.database import get_db
 from app import schemas
 from app.models import UserModel, OAuthAccountModel
 from app.core.dependencies import get_current_user
-from app.core.security import create_access_token
-from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES
+from app.core.security import create_user_access_token
 from app.services import user_service
 
 
@@ -92,17 +90,7 @@ def update_user_profile(
 
     user = user_service.update_user(db, user, user_update)
 
-    new_token = create_access_token(
-        data={
-            "sub": user.email,
-            "username": user.username,
-            "role": user.role,
-            "family_id": user.family_id
-        },
-        expires_delta=timedelta(
-            minutes=ACCESS_TOKEN_EXPIRE_MINUTES
-        )
-    )
+    new_token = create_user_access_token(user)
 
     return {
         "id": user.id,
@@ -133,7 +121,12 @@ def delete_user(
             detail="Користувача не знайдено"
         )
 
-    is_admin = current_user.role == "admin"
+    if current_user.role == "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Адміністратор не може видаляти окремі акаунти"
+        )
+
     is_self = current_user.id == user_id
 
     is_head_of_same_family = (
@@ -142,27 +135,10 @@ def delete_user(
         and current_user.family_id == user.family_id
     )
 
-    if not (
-        is_admin
-        or is_self
-        or is_head_of_same_family
-    ):
+    if not (is_self or is_head_of_same_family):
         raise HTTPException(
             status_code=403,
             detail="Недостатньо прав для видалення цього користувача"
-        )
-
-    # Голова не може видалити іншого голову.
-    # Адміністратор може.
-    if (
-        not is_admin
-        and is_head_of_same_family
-        and not is_self
-        and user.role == "head"
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Не можна видалити іншого голову родини"
         )
 
     try:

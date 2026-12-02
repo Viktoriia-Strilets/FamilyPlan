@@ -1,6 +1,9 @@
 
 import os
 
+# Keep the application's startup engine away from a real PostgreSQL instance.
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+
 os.environ.setdefault(
     "SECRET_KEY",
     "test-secret-key-for-pytest-only"

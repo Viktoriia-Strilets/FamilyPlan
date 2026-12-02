@@ -29,6 +29,11 @@ def test_register_first_user_as_head(client, create_family):
 
     assert data["role"] == "head"
     assert "access_token" in data
+    from jose import jwt
+    from app.core.config import SECRET_KEY, ALGORITHM
+    claims = jwt.decode(data["access_token"], SECRET_KEY, algorithms=[ALGORITHM])
+    assert claims["user_id"] == data["user_id"]
+    assert claims["sub"] == "boss@family.com"
 
 
 def test_register_second_user_as_member(client, create_family):

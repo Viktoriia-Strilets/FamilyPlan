@@ -1,17 +1,20 @@
 
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.auth import get_current_user
 from app.database import get_db
 from app.dependencies import check_family_head
+from app.messaging import publisher
 from app.services.budget_service import (
+    normalize_dt,
     validate_budget_dates,
     check_budget_overlap,
     calculate_budget_summary,
+    BUDGET_CATEGORIES,
 )
 
 
@@ -25,7 +28,7 @@ router = APIRouter(
 def create_budget(
     data: schemas.BudgetCreateUpdate,
     db: Session = Depends(get_db),
-    current_user: models.UserModel = Depends(get_current_user)
+    current_user = Depends(get_current_user)
 ):
     check_family_head(current_user)
 
@@ -73,7 +76,7 @@ def create_budget(
 @router.get("", response_model=List[schemas.BudgetSummaryResponse])
 def get_family_budgets(
     db: Session = Depends(get_db),
-    current_user: models.UserModel = Depends(get_current_user)
+    current_user = Depends(get_current_user)
 ):
     if not current_user.family_id:
         raise HTTPException(
@@ -94,114 +97,12 @@ def get_family_budgets(
         for budget in budgets
     ]
 
-@router.get(
-    "/internal/family/{family_id}/shopping-sync",
-    response_model=schemas.ShoppingBudgetSyncResponse
-)
-def get_family_shopping_sync(
-    family_id: int,
-    db: Session = Depends(get_db),
-    internal_key: str = Header(
-        default="",
-        alias="X-Internal-Api-Key"
-    )
-):
-    # Перевірка внутрішнього API-ключа.
-    expected_key = os.getenv("INTERNAL_API_KEY", "")
-
-    if (
-        not expected_key
-        or not internal_key
-        or not secrets.compare_digest(internal_key, expected_key)
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Недійсний внутрішній API-ключ"
-        )
-
-    # Отримуємо бюджетні періоди родини.
-    budgets = db.query(
-        models.FamilyBudgetModel
-    ).filter(
-        models.FamilyBudgetModel.family_id == family_id
-    ).order_by(
-        models.FamilyBudgetModel.start_date.asc()
-    ).all()
-
-    budget_results = []
-    planned_expenses = []
-
-    for budget in budgets:
-        expenses = db.query(
-            models.ExpenseModel
-        ).filter(
-            models.ExpenseModel.budget_id == budget.id
-        ).all()
-
-        total_spent = sum(
-            float(expense.amount or 0)
-            for expense in expenses
-            if int(expense.is_planned or 0) == 0
-        )
-
-        total_planned = sum(
-            float(expense.amount or 0)
-            for expense in expenses
-            if int(expense.is_planned or 0) == 1
-        )
-
-        total_budget = float(
-            budget.total_planned_budget or 0
-        )
-
-        remaining_budget = total_budget - total_spent
-
-        remaining_after_plans = (
-            remaining_budget - total_planned
-        )
-
-        budget_results.append({
-            "id": budget.id,
-            "family_id": budget.family_id,
-            "total_planned_budget": total_budget,
-            "total_spent": total_spent,
-            "total_planned_expenses": total_planned,
-            "remaining_budget": remaining_budget,
-            "remaining_after_plans": remaining_after_plans,
-            "currency": budget.currency or "UAH",
-            "start_date": budget.start_date,
-            "end_date": budget.end_date
-        })
-
-        # У Shopping передаємо тільки ще не здійснені плани.
-        for expense in expenses:
-            if int(expense.is_planned or 0) != 1:
-                continue
-
-            planned_expenses.append({
-                "id": expense.id,
-                "budget_id": expense.budget_id,
-                "title": expense.title,
-                "amount": float(expense.amount),
-                "category": expense.category or "Загальні",
-                "date": expense.date,
-                "user_id": expense.user_id,
-                "username": expense.username
-            })
-
-    return {
-        "family_id": family_id,
-        "budgets": budget_results,
-        "planned_expenses": planned_expenses
-    }
-
-
 @router.put("/{budget_id}", response_model=schemas.BudgetSummaryResponse)
 def update_specific_budget(
     budget_id: int,
     data: schemas.BudgetCreateUpdate,
     db: Session = Depends(get_db),
-    current_user: models.UserModel = Depends(get_current_user)
+    current_user = Depends(get_current_user)
 ):
     check_family_head(current_user)
 
@@ -237,6 +138,29 @@ def update_specific_budget(
         exclude_budget_id=budget_id
     )
 
+    allocated_amount = db.query(
+        models.BudgetCategoryModel
+    ).filter(
+        models.BudgetCategoryModel.budget_id == budget_id
+    ).with_entities(
+        models.BudgetCategoryModel.planned_amount
+    ).all()
+
+    total_allocated = sum(
+        (amount[0] for amount in allocated_amount),
+        0
+    )
+
+    if total_allocated > data.total_planned_budget + 0.000001:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Новий бюджет ({data.total_planned_budget}) "
+                f"менший за суму встановлених лімітів категорій "
+                f"({total_allocated}). Спочатку зменште ліміти категорій."
+            )
+        )
+
     budget.total_planned_budget = data.total_planned_budget
     budget.currency = data.currency or budget.currency or "UAH"
     budget.start_date = start_new
@@ -256,11 +180,114 @@ def update_specific_budget(
     return calculate_budget_summary(budget, db)
 
 
+@router.put(
+    "/{budget_id}/categories",
+    response_model=schemas.BudgetSummaryResponse
+)
+def update_budget_categories(
+    budget_id: int,
+    data: schemas.CategoryBudgetUpdate,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
+):
+    check_family_head(current_user)
+
+    budget = db.query(
+        models.FamilyBudgetModel
+    ).filter(
+        models.FamilyBudgetModel.id == budget_id,
+        models.FamilyBudgetModel.family_id == current_user.family_id
+    ).first()
+
+    if not budget:
+        raise HTTPException(
+            status_code=404,
+            detail="Бюджет не знайдено"
+        )
+
+    categories = data.categories
+
+    # Перевірка допустимих категорій.
+    seen_categories = set()
+
+    for item in categories:
+        category = item.category.strip()
+
+        if category == "Інше":
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Категорія 'Інше' формується автоматично "
+                    "і не може мати ручний ліміт."
+                )
+            )
+
+        if category not in BUDGET_CATEGORIES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Невідома категорія: {category}"
+            )
+
+        if category in seen_categories:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Категорія '{category}' вказана декілька разів"
+            )
+
+        seen_categories.add(category)
+
+    # Перевірка загальної суми лімітів.
+    total_allocated = sum(
+        (item.planned_amount for item in categories),
+        0
+    )
+
+    if total_allocated > budget.total_planned_budget + 0.000001:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Сума лімітів категорій ({total_allocated}) "
+                f"перевищує загальний бюджет "
+                f"({budget.total_planned_budget})."
+            )
+        )
+
+    try:
+        # Замінюємо попередній розподіл новим.
+        db.query(
+            models.BudgetCategoryModel
+        ).filter(
+            models.BudgetCategoryModel.budget_id == budget_id
+        ).delete(synchronize_session=False)
+
+        for item in categories:
+            if item.planned_amount > 0:
+                db.add(
+                    models.BudgetCategoryModel(
+                        budget_id=budget_id,
+                        category=item.category,
+                        planned_amount=item.planned_amount
+                    )
+                )
+
+        db.commit()
+        db.refresh(budget)
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Не вдалося оновити ліміти категорій"
+        )
+
+    return calculate_budget_summary(budget, db)
+
+
 @router.delete("/{budget_id}")
 def delete_budget(
     budget_id: int,
     db: Session = Depends(get_db),
-    current_user: models.UserModel = Depends(get_current_user)
+    current_user = Depends(get_current_user)
 ):
     check_family_head(current_user)
 
@@ -293,6 +320,33 @@ def delete_budget(
             )
         )
 
+    expenses = db.query(models.ExpenseModel).filter(
+        models.ExpenseModel.budget_id == budget_id
+    ).all()
+
+    deleted_plans = []
+    deleted_expenses = []
+
+    for row in expenses:
+        payload = {
+            "expense_id": row.id,
+            "family_id": current_user.family_id,
+        }
+
+        if int(row.is_planned or 0) == 1:
+            payload.update({
+                "user_id": row.user_id,
+                "username": row.username,
+                "email": row.user_email,
+                "title": row.title,
+                "amount": float(row.amount),
+                "category": row.category or "Загальні",
+                "date": row.date.isoformat() if row.date else None,
+            })
+            deleted_plans.append(payload)
+        else:
+            deleted_expenses.append(payload)
+
     try:
         db.query(models.ExpenseModel).filter(
             models.ExpenseModel.budget_id == budget_id
@@ -300,6 +354,18 @@ def delete_budget(
 
         db.delete(budget)
         db.commit()
+
+        for payload in deleted_plans:
+            publisher.publish_event(
+                "budget.plan.deleted",
+                payload,
+            )
+
+        for payload in deleted_expenses:
+            publisher.publish_event(
+                "budget.expense.deleted",
+                payload,
+            )
 
         return {
             "message": (
@@ -325,7 +391,7 @@ def update_expense_or_plan(
     expense_id: int,
     data: schemas.ExpenseCreate,
     db: Session = Depends(get_db),
-    current_user: models.UserModel = Depends(get_current_user)
+    current_user = Depends(get_current_user)
 ):
     if not current_user.family_id:
         raise HTTPException(
@@ -398,4 +464,9 @@ def update_expense_or_plan(
             detail="Не вдалося оновити заплановану витрату"
         )
 
+    publisher.publish_budget_plan(
+        "budget.plan.updated",
+        expense,
+        current_user.family_id,
+    )
     return expense

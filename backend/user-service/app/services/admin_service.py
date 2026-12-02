@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta
 
 from app.models import FamilyModel, UserModel
-
+from app.messaging.publisher import publish_family_deleted
 
 def get_all_families_for_admin(db):
     families = db.query(FamilyModel).all()
@@ -48,6 +48,8 @@ def get_all_families_for_admin(db):
 
 
 def delete_family_by_admin(db, family_id: int):
+    from fastapi import HTTPException
+
     family = (
         db.query(FamilyModel)
         .filter(FamilyModel.id == family_id)
@@ -57,14 +59,36 @@ def delete_family_by_admin(db, family_id: int):
     if not family:
         return None
 
-    family_name = family.name
+    # Перевіряємо останню активність безпосередньо
+    # перед видаленням, а не покладаємося на frontend.
+    last_activity = (
+        family.last_activity_at or family.created_at
+    )
 
-    db.delete(family)
-    db.commit()
+    six_months_ago = datetime.utcnow() - timedelta(days=180)
+
+    if last_activity >= six_months_ago:
+        raise HTTPException(
+            status_code=403,
+            detail="Не можна видалити активну родину"
+        )
+
+    family_name = family.name
+    deleted_family_id = family.id
+
+    try:
+        db.delete(family)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    # Повідомляємо інші сервіси після успішного видалення.
+    publish_family_deleted(deleted_family_id)
 
     return {
         "message": (
-            f"Родину '{family_name}' та всіх її учасників "
-            "успішно видалено адміністратором."
+            f"Неактивну родину '{family_name}' "
+            "та всіх її учасників успішно видалено адміністратором."
         )
     }

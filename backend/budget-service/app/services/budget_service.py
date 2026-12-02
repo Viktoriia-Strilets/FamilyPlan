@@ -1,11 +1,27 @@
 
+from collections import defaultdict
+from datetime import timezone
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app import models
 
 
-from datetime import timezone
+BUDGET_CATEGORIES = [
+    "Продукти",
+    "Побутова хімія",
+    "Дім",
+    "Комунальні послуги",
+    "Транспорт",
+    "Здоров’я",
+    "Освіта",
+    "Розваги",
+    "Одяг",
+    "Техніка",
+]
+
+OTHER_CATEGORY = "Інше"
 
 
 def normalize_dt(dt):
@@ -117,6 +133,65 @@ def calculate_budget_summary(
         0
     )
 
+    # Отримуємо встановлені користувачем ліміти категорій.
+    category_limits = db.query(
+        models.BudgetCategoryModel
+    ).filter(
+        models.BudgetCategoryModel.budget_id == budget.id
+    ).all()
+
+    limits_by_category = {
+        item.category: item.planned_amount
+        for item in category_limits
+    }
+
+    # Фактичні та заплановані витрати за категоріями.
+    spent_by_category = defaultdict(float)
+    planned_by_category = defaultdict(float)
+
+    allowed_categories = set(BUDGET_CATEGORIES)
+
+    for expense in period_expenses:
+        category = expense.category
+
+        # Старі або невідомі категорії враховуємо в "Інше".
+        if category not in allowed_categories:
+            category = OTHER_CATEGORY
+
+        if int(expense.is_planned) == 1:
+            planned_by_category[category] += expense.amount
+        else:
+            spent_by_category[category] += expense.amount
+
+    # Сума вручну встановлених лімітів.
+    manually_allocated = sum(
+        limits_by_category.values(),
+        0
+    )
+
+    # Невикористаний розподіл автоматично переходить в "Інше".
+    other_limit = (
+        budget.total_planned_budget - manually_allocated
+    )
+
+    category_budgets = []
+
+    for category in BUDGET_CATEGORIES + [OTHER_CATEGORY]:
+        if category == OTHER_CATEGORY:
+            planned_amount = other_limit
+        else:
+            planned_amount = limits_by_category.get(category, 0.0)
+
+        spent = spent_by_category[category]
+
+        category_budgets.append({
+            "category": category,
+            "planned_amount": planned_amount,
+            "spent": spent,
+            "planned_expenses": planned_by_category[category],
+            "remaining_budget": planned_amount - spent
+        })
+
     return {
         "id": budget.id,
         "family_id": budget.family_id,
@@ -129,5 +204,6 @@ def calculate_budget_summary(
         "currency": budget.currency,
         "start_date": budget.start_date,
         "end_date": budget.end_date,
-        "expenses": expenses
+        "expenses": period_expenses,
+        "category_budgets": category_budgets
     }

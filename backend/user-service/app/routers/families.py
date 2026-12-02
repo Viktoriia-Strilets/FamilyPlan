@@ -30,7 +30,10 @@ def get_families(
     current_user: UserModel = Depends(get_current_user),
 ):
     if current_user.role == "admin":
-        return db.query(models.FamilyModel).all()
+        raise HTTPException(
+            status_code=403,
+            detail="Для перегляду інформації про родини використовуйте /admin/families"
+        )
 
     if not current_user.family_id:
         return []
@@ -52,13 +55,13 @@ def update_family(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
-    if current_user.role != "admin" and (
+    if (
         current_user.role != "head"
         or current_user.family_id != family_id
     ):
         raise HTTPException(
             status_code=403,
-            detail="Недостатньо прав для редагування цієї родини"
+            detail="Редагувати родину може тільки її голова"
         )
 
     return family_service.update_family(
@@ -74,7 +77,7 @@ def delete_family(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
-    if current_user.role != "admin" and (
+    if (
         current_user.role != "head"
         or current_user.family_id != family_id
     ):
@@ -96,8 +99,8 @@ def get_family_members(
     current_user: UserModel = Depends(get_current_user)
 ):
     if (
-        current_user.role != "admin"
-        and current_user.family_id != family_id
+        current_user.role == "admin"
+        or current_user.family_id != family_id
     ):
         raise HTTPException(
             status_code=403,

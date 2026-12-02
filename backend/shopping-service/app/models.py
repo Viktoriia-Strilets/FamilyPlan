@@ -70,3 +70,11 @@ class ShoppingItemModel(Base):
         nullable=False
     )
 
+
+
+class ProcessedEventModel(Base):
+    __tablename__ = "processed_events"
+
+    event_id = Column(String, primary_key=True)
+    event_type = Column(String, nullable=False)
+    processed_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

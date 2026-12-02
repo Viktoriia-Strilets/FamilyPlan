@@ -8,6 +8,8 @@ from fastapi.security import (
     HTTPAuthorizationCredentials
 )
 
+import hmac
+from fastapi import Header
 
 SECRET_KEY = os.getenv("SECRET_KEY")
 
@@ -32,11 +34,12 @@ def get_current_user(
         )
 
         email = payload.get("sub")
+        user_id = payload.get("user_id")
         username = payload.get("username")
         family_id = payload.get("family_id")
         role = payload.get("role")
 
-        if not email or family_id is None:
+        if not email or not isinstance(user_id, int) or family_id is None:
             raise HTTPException(
                 status_code=401,
                 detail="Некоректний токен авторизації"
@@ -52,6 +55,7 @@ def get_current_user(
 
         return {
             "email": email,
+            "user_id": user_id,
             "username": username,
             "family_id": family_id,
             "role": role
@@ -62,3 +66,19 @@ def get_current_user(
             status_code=401,
             detail="Недійсний або прострочений токен"
         )
+
+def verify_internal_api_key(
+    x_internal_api_key: str = Header(...)
+):
+    expected_key = os.getenv("INTERNAL_API_KEY")
+
+    if not expected_key or not hmac.compare_digest(
+        x_internal_api_key,
+        expected_key
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Недійсний внутрішній API-ключ"
+        )
+
+    return True

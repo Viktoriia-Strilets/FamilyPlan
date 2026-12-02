@@ -1,78 +1,48 @@
+"""JWT validation for Budget Service. User data is read from signed claims only."""
 
 import os
+from types import SimpleNamespace
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
-from sqlalchemy.orm import Session
-
-from app.database import get_db
-from app import models
-
 
 SECRET_KEY = os.getenv("SECRET_KEY")
-ALGORITHM = "HS256"
-
+ALGORITHM = os.getenv("ALGORITHM", "HS256")
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY не заданий у змінних середовища")
 
-
-oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="http://localhost:8001/users/login"
-)
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
 ):
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Неможливо валідувати облікові дані",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-    try:
-        payload = jwt.decode(
-            token,
-            SECRET_KEY,
-            algorithms=[ALGORITHM]
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
         email = payload.get("sub")
+        user_id = payload.get("user_id")
         role = payload.get("role")
         family_id = payload.get("family_id")
         username = payload.get("username")
-
-        if not email or not role:
-            raise credentials_exception
-
-    except JWTError:
-        raise credentials_exception
-
-    user = db.query(models.UserModel).filter(
-        models.UserModel.email == email
-    ).first()
-
-    if not user:
-        user = models.UserModel(
-            email=email,
-            username=username or email.split("@")[0],
-            role=role,
-            family_id=family_id
+        if not email or not isinstance(user_id, int) or not role:
+            raise ValueError("Required JWT claims are missing")
+        if family_id is not None:
+            family_id = int(family_id)
+    except (JWTError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Недійсний або застарілий токен. Увійдіть повторно.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-
-    else:
-        # Оновлюємо кешовані дані з актуального JWT.
-        user.username = username or user.username
-        user.role = role
-        user.family_id = family_id
-
-        db.commit()
-        db.refresh(user)
-
-    return user
+    return SimpleNamespace(
+        id=user_id, email=email, username=username, role=role, family_id=family_id
+    )

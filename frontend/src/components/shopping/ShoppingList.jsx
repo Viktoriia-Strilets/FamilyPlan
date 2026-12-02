@@ -21,6 +21,7 @@ export default function ShoppingList() {
   const [editing, setEditing] = useState(null);
   const [actualPrices, setActualPrices] = useState({});
   const [form, setForm] = useState({ name: '', quantity: 1, category: 'Продукти', estimated_price: '', planned_date: '' });
+  const [purchaseDates, setPurchaseDates] = useState({});
 
   const load = async () => {
     setLoading(true); setError('');
@@ -39,6 +40,15 @@ export default function ShoppingList() {
 
   const activeItems = useMemo(() => items.filter(i => !i.is_purchased), [items]);
   const filteredItems = activeItems.filter(i => filter === 'Усі' || (i.category || 'Інше') === filter);
+
+  const getLocalDate = () => {
+    const now = new Date();
+    const offset = now.getTimezoneOffset();
+
+    return new Date(now.getTime() - offset * 60000)
+      .toISOString()
+      .slice(0, 10);
+  };
 
   const submit = async e => {
     e.preventDefault(); setBusy(true); setError('');
@@ -70,6 +80,7 @@ export default function ShoppingList() {
 
   const buy = async item => {
     const price = actualPrices[item.id];
+    const purchaseDate = purchaseDates[item.id] || getLocalDate();
 
     if (
       price === undefined ||
@@ -85,13 +96,18 @@ export default function ShoppingList() {
     setError('');
 
     try {
-      await markItemAsPurchased(item.id, price);
+      await markItemAsPurchased(item.id, price, purchaseDate);
       setActualPrices(prev => {
         const updated = { ...prev };
         delete updated[item.id];
         return updated;
       });
       await load();
+      setPurchaseDates(prev => {
+        const updated = { ...prev };
+        delete updated[item.id];
+        return updated;
+      });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -176,6 +192,17 @@ export default function ShoppingList() {
                     onChange={e =>
                       setActualPrices(v => ({
                         ...v,
+                        [item.id]: e.target.value
+                      }))
+                    }
+                  />
+                  <input
+                    aria-label={`Фактична дата покупки ${item.name}`}
+                    type="date"
+                    value={purchaseDates[item.id] || getLocalDate()}
+                    onChange={e =>
+                      setPurchaseDates(prev => ({
+                        ...prev,
                         [item.id]: e.target.value
                       }))
                     }
