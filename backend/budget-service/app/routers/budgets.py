@@ -446,10 +446,22 @@ def update_expense_or_plan(
         )
 
     expense.budget_id = matching_budget.id
+    if data.entry_type == "purchase":
+        quantity = float(data.quantity or 1)
+        if quantity <= 0 or not quantity.is_integer():
+            raise HTTPException(
+                status_code=400,
+                detail="Кількість товару повинна бути додатним цілим числом"
+            )
+    else:
+        quantity = 1.0
+
     expense.title = data.title.strip()
     expense.amount = data.amount
     expense.category = data.category or "Загальні"
     expense.date = expense_date
+    expense.entry_type = data.entry_type
+    expense.quantity = quantity
 
     # Запис залишається запланованим.
     expense.is_planned = 1
