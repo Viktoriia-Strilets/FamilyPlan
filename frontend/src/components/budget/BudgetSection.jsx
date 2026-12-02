@@ -443,7 +443,9 @@ export default function BudgetSection({ user }) {
                   title: '',
                   amount: '',
                   category: 'Продукти',
-                  date: new Date().toISOString().slice(0, 10),
+                  date: getLocalDate(),
+                  entry_type: 'expense',
+                  quantity: '1',
                 });
               }}
             >
