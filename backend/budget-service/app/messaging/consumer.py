@@ -16,6 +16,7 @@ from app import models
 from app.messaging.publisher import (
     publish_expense_created,
     publish_expense_updated,
+    publish_expense_deleted,
 )
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ ROUTING_KEY = "shopping.purchase.completed"
 FAMILY_DELETED = "family.deleted"
 PURCHASE_UPDATED = "shopping.purchase.updated"
 ITEM_ADDED_FROM_BUDGET = "shopping.item.added_from_budget"
+PURCHASE_DELETED = "shopping.purchase.deleted"
 
 def delete_family_data(db, family_id: int):
     """
@@ -62,6 +64,7 @@ def process_purchase_event(body: bytes) -> bool:
         if event_type not in (
             ROUTING_KEY,
             PURCHASE_UPDATED,
+            PURCHASE_DELETED,
             FAMILY_DELETED,
             ITEM_ADDED_FROM_BUDGET,
         ):
@@ -78,7 +81,34 @@ def process_purchase_event(body: bytes) -> bool:
                 return True
 
             expense_to_publish = None
-            if event_type == ITEM_ADDED_FROM_BUDGET:
+            if event_type == PURCHASE_DELETED:
+                purchase_id = int(data["purchase_id"])
+
+                expense = db.query(
+                    models.ExpenseModel
+                ).join(
+                    models.FamilyBudgetModel,
+                    models.ExpenseModel.budget_id
+                    == models.FamilyBudgetModel.id,
+                ).filter(
+                    models.FamilyBudgetModel.family_id == family_id,
+                    (
+                        (models.ExpenseModel.source_purchase_id == purchase_id)
+                        |
+                        (models.ExpenseModel.shopping_item_id == purchase_id)
+                    ),
+                    models.ExpenseModel.is_planned == 0,
+                ).first()
+
+                if expense is not None:
+                    expense_to_publish = (
+                        int(expense.id),
+                        family_id,
+                    )
+
+                    db.delete(expense)
+
+            elif event_type == ITEM_ADDED_FROM_BUDGET:
                 expense_id = int(data["expense_id"])
                 shopping_item_id = int(data["shopping_item_id"])
 
@@ -223,13 +253,16 @@ def process_purchase_event(body: bytes) -> bool:
 
             # Видалення родини не повинно породжувати нові події витрат.
             if expense_to_publish is not None:
-                expense, is_update = expense_to_publish
-                db.refresh(expense)
-
-                if is_update:
-                    publish_expense_updated(expense, family_id)
+                if event_type == PURCHASE_DELETED:
+                    expense_id, family_id = expense_to_publish
+                    publish_expense_deleted(expense_id, family_id)
                 else:
-                    publish_expense_created(expense, family_id)
+                    expense, is_update = expense_to_publish
+                    db.refresh(expense)
+                    if is_update:
+                        publish_expense_updated(expense, family_id)
+                    else:
+                        publish_expense_created(expense, family_id)
 
             return True
 
@@ -272,6 +305,7 @@ def _consume_forever(ready_event=None):
             for key in (
                 ROUTING_KEY,
                 PURCHASE_UPDATED,
+                PURCHASE_DELETED,
                 FAMILY_DELETED,
                 ITEM_ADDED_FROM_BUDGET,
             ):

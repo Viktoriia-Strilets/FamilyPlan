@@ -1,10 +1,17 @@
 
+import logging
+import uuid
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.models import UserModel, FamilyModel
+from app.models import UserModel, FamilyModel, OAuthAccountModel
 from app.core.security import get_password_hash
-from app.services.family_service import create_family
+from app.messaging.publisher import publish_family_deleted
+
+
+logger = logging.getLogger(__name__)
+
 
 def register_user(db: Session, user_data):
     existing_user = (
@@ -19,20 +26,41 @@ def register_user(db: Session, user_data):
             detail="Користувач із такою електронною поштою вже існує"
         )
 
-    # Сценарій 1: створення нової родини.
     if user_data.create_family:
-        if not user_data.family_name or not user_data.family_name.strip():
+        family_name = (user_data.family_name or "").strip()
+
+        if not family_name:
             raise HTTPException(
                 status_code=400,
                 detail="Вкажіть назву нової родини"
             )
 
-        family = create_family(db, user_data.family_name.strip())
+        existing_family = (
+            db.query(FamilyModel)
+            .filter(FamilyModel.name == family_name)
+            .first()
+        )
+
+        if existing_family:
+            raise HTTPException(
+                status_code=400,
+                detail="Родина з такою назвою вже існує"
+            )
+
+        family = FamilyModel(
+            name=family_name,
+            invite_code=str(uuid.uuid4())[:8].upper()
+        )
+
+        db.add(family)
+        db.flush()
+
         role = "head"
 
-    # Сценарій 2: приєднання за кодом запрошення.
     else:
-        if not user_data.invite_code or not user_data.invite_code.strip():
+        invite_code = (user_data.invite_code or "").strip().upper()
+
+        if not invite_code:
             raise HTTPException(
                 status_code=400,
                 detail="Введіть код запрошення родини"
@@ -40,10 +68,7 @@ def register_user(db: Session, user_data):
 
         family = (
             db.query(FamilyModel)
-            .filter(
-                FamilyModel.invite_code
-                == user_data.invite_code.strip().upper()
-            )
+            .filter(FamilyModel.invite_code == invite_code)
             .first()
         )
 
@@ -53,8 +78,6 @@ def register_user(db: Session, user_data):
                 detail="Родину з таким кодом запрошення не знайдено"
             )
 
-        # Якщо в родині ще немає голови,
-        # перший зареєстрований користувач стає головою.
         existing_head = (
             db.query(UserModel)
             .filter(
@@ -115,15 +138,31 @@ def get_user_by_id(db: Session, user_id: int):
     return user
 
 
-def update_user(db: Session, user: UserModel, user_update):
+def update_user(
+    db: Session,
+    user: UserModel,
+    user_update,
+    current_user: UserModel
+):
+    # Зміна ролі доступна лише голові тієї самої родини.
     if user_update.role is not None and user_update.role != user.role:
-        if user_update.role not in ("head", "member", "admin"):
+        if user_update.role not in ("head", "member"):
             raise HTTPException(
-                status_code=400,
-                detail="Некоректна роль користувача"
+                status_code=403,
+                detail="Не можна призначати роль адміністратора"
             )
 
-        if user.role == "head" and user_update.role != "head" and user.family_id:
+        if (
+            current_user.role != "head"
+            or current_user.family_id is None
+            or current_user.family_id != user.family_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Недостатньо прав для зміни ролі користувача"
+            )
+
+        if user.role == "head" and user_update.role == "member":
             other_heads = (
                 db.query(UserModel)
                 .filter(
@@ -137,7 +176,7 @@ def update_user(db: Session, user: UserModel, user_update):
             if other_heads == 0:
                 raise HTTPException(
                     status_code=400,
-                    detail="Неможливо забрати роль голови: у родині немає інших голів."
+                    detail="Неможливо забрати роль голови: у родині має залишитися хоча б один голова"
                 )
 
         user.role = user_update.role
@@ -163,38 +202,78 @@ def update_user(db: Session, user: UserModel, user_update):
 
         user.email = user_update.email
 
-    db.commit()
-    db.refresh(user)
+    try:
+        db.commit()
+        db.refresh(user)
+    except Exception:
+        db.rollback()
+        raise
 
     return user
 
 
 def delete_user(db: Session, user: UserModel):
     family_id = user.family_id
-    is_head = user.role == "head"
+    deleted_family_id = None
 
-    db.delete(user)
-    db.commit()
+    try:
+        # Видаляємо OAuth-прив'язки користувача.
+        db.query(OAuthAccountModel).filter(
+            OAuthAccountModel.user_id == user.id
+        ).delete(synchronize_session=False)
 
-    if is_head and family_id:
-        new_head = (
-            db.query(UserModel)
-            .filter(UserModel.family_id == family_id)
-            .first()
-        )
+        db.delete(user)
+        db.flush()
 
-        if new_head:
-            new_head.role = "head"
-            db.commit()
-        else:
-            family = (
-                db.query(FamilyModel)
-                .filter(FamilyModel.id == family_id)
-                .first()
+        if family_id is not None:
+            remaining_users = (
+                db.query(UserModel)
+                .filter(UserModel.family_id == family_id)
+                .order_by(UserModel.id.asc())
+                .all()
             )
 
-            if family:
-                db.delete(family)
-                db.commit()
+            if not remaining_users:
+                family = (
+                    db.query(FamilyModel)
+                    .filter(FamilyModel.id == family_id)
+                    .first()
+                )
 
-    return {"message": "Користувача успішно видалено"}
+                if family:
+                    db.delete(family)
+                    deleted_family_id = family_id
+
+            else:
+                # Якщо видалений користувач був останнім головою,
+                # призначаємо голову першому учаснику.
+                # Наявних голів не понижуємо.
+                remaining_heads = [
+                    member for member in remaining_users
+                    if member.role == "head"
+                ]
+
+                if not remaining_heads:
+                    remaining_users[0].role = "head"
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        logger.exception("Помилка видалення користувача")
+        raise
+
+    # Подію надсилаємо після успішного commit.
+    if deleted_family_id is not None:
+        try:
+            publish_family_deleted(deleted_family_id)
+        except Exception:
+            logger.exception(
+                "Не вдалося опублікувати подію видалення родини %s",
+                deleted_family_id
+            )
+
+    return {
+        "message": "Акаунт успішно видалено",
+        "family_deleted": deleted_family_id is not None
+    }

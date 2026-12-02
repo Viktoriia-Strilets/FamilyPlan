@@ -92,18 +92,3 @@ class ReminderResponse(BaseModel):
     item_id: int
     level: str
     text: str
-
-class BudgetPurchaseCreate(BaseModel):
-    expense_id: int = Field(gt=0)
-    family_id: int = Field(gt=0)
-    user_id: int = Field(gt=0)
-
-    username: str = Field(min_length=1, max_length=100)
-    email: Optional[str] = None
-
-    title: str = Field(min_length=1, max_length=200)
-    quantity: int = Field(default=1, ge=1)
-
-    amount: Decimal = Field(gt=0)
-    category: Optional[str] = None
-    planned_date: Optional[datetime] = None

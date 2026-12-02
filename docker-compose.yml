@@ -146,7 +146,6 @@ services:
       - "8003:8000"
     environment:
       - DATABASE_URL=postgresql+psycopg2://postgres:password@shopping-db:5432/shopping_db
-      - BUDGET_SERVICE_URL=http://budget-service:8000
     env_file:
       - .env
     depends_on:

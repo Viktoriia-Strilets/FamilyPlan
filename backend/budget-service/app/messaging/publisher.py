@@ -121,6 +121,7 @@ def publish_budget_plan(event_type: str, expense, family_id: int) -> bool:
         },
     )
 
+
 def publish_purchase_add_to_shopping(expense, family_id: int) -> bool:
     """Request Shopping Service to add a planned purchase."""
 
@@ -136,6 +137,20 @@ def publish_purchase_add_to_shopping(expense, family_id: int) -> bool:
             "quantity": float(expense.quantity or 1),
             "amount": float(expense.amount),
             "category": expense.category or "Загальні",
-            "date": expense.date.isoformat() if expense.date else None,
+            "date": (
+                expense.date.isoformat()
+                if expense.date else None
+            ),
+            "entry_type": "purchase",
+            "is_planned": 1,
+        },
+    )
+
+def publish_expense_deleted(expense_id: int, family_id: int) -> bool:
+    return publish_event(
+        "budget.expense.deleted",
+        {
+            "expense_id": int(expense_id),
+            "family_id": int(family_id),
         },
     )

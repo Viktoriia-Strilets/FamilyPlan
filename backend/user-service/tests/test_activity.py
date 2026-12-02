@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app import models
 from app.services.activity_service import (
@@ -6,6 +6,11 @@ from app.services.activity_service import (
     ACTIVITY_UPDATE_INTERVAL,
 )
 
+def to_utc_aware(value):
+    """Нормалізує дату з SQLite або PostgreSQL до UTC-aware."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 def create_family_with_user(db_session, last_activity):
     family = models.FamilyModel(
@@ -37,7 +42,7 @@ def create_family_with_user(db_session, last_activity):
 def test_old_family_activity_is_updated(db_session):
     """Застаріла активність родини повинна оновлюватися."""
 
-    old_activity = datetime.utcnow() - timedelta(minutes=10)
+    old_activity = datetime.now(timezone.utc) - timedelta(minutes=10)
 
     family, user = create_family_with_user(
         db_session,
@@ -48,14 +53,16 @@ def test_old_family_activity_is_updated(db_session):
 
     db_session.refresh(family)
 
-    assert family.last_activity_at > old_activity
-    assert family.last_activity_at >= datetime.utcnow() - timedelta(seconds=5)
+    assert to_utc_aware(family.last_activity_at) > old_activity
+    assert to_utc_aware(family.last_activity_at) >= (
+        datetime.now(timezone.utc) - timedelta(seconds=5)
+    )
 
 
 def test_recent_family_activity_is_not_updated(db_session):
     """Активність не повинна оновлюватися частіше ніж раз на 5 хвилин."""
 
-    recent_activity = datetime.utcnow() - timedelta(minutes=2)
+    recent_activity = datetime.now(timezone.utc) - timedelta(minutes=2)
 
     family, user = create_family_with_user(
         db_session,
@@ -66,7 +73,7 @@ def test_recent_family_activity_is_not_updated(db_session):
 
     db_session.refresh(family)
 
-    assert family.last_activity_at == recent_activity
+    assert to_utc_aware(family.last_activity_at) == recent_activity
 
 
 def test_user_without_family_does_not_update_family_activity(db_session):

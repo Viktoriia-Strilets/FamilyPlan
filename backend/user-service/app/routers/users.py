@@ -1,11 +1,10 @@
 
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app import schemas
-from app.models import UserModel, OAuthAccountModel
+from app.models import UserModel
 from app.core.dependencies import get_current_user
 from app.core.security import create_user_access_token
 from app.services import user_service
@@ -58,37 +57,45 @@ def update_user_profile(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
+    # Звичайне редагування профілю дозволене лише для себе.
+    # Зміну ролі іншого користувача обробляє той самий сервіс,
+    # але лише за умови, що запит виконує голова його родини.
+    if current_user.id != user_id:
+        if (
+            current_user.role != "head"
+            or current_user.family_id is None
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Можна редагувати тільки власний профіль"
+            )
+
     user = user_service.get_user_by_id(db, user_id)
 
-    is_self = current_user.id == user_id
-
-    is_head_of_family = (
-        current_user.role == "head"
-        and current_user.family_id == user.family_id
-    )
-
-    if not is_self and not is_head_of_family:
+    if user.family_id != current_user.family_id:
         raise HTTPException(
             status_code=403,
-            detail="Недостатньо прав для редагування"
+            detail="Не можна змінювати дані користувача іншої родини"
         )
 
-    # Звичайний користувач не може призначити собі
-    # адміністративну роль.
-    if user_update.role is not None:
-        if current_user.role != "head":
+    # Голова може змінити роль іншого учасника,
+    # але не його ім'я або електронну пошту.
+    if current_user.id != user_id:
+        if (
+            user_update.username is not None
+            or user_update.email is not None
+        ):
             raise HTTPException(
                 status_code=403,
-                detail="Змінювати ролі може тільки голова родини"
+                detail="Можна змінювати лише роль іншого учасника"
             )
 
-        if user_update.role == "admin":
-            raise HTTPException(
-                status_code=403,
-                detail="Призначення адміністратора заборонено"
-            )
-
-    user = user_service.update_user(db, user, user_update)
+    user = user_service.update_user(
+        db,
+        user,
+        user_update,
+        current_user
+    )
 
     new_token = create_user_access_token(user)
 
@@ -102,58 +109,35 @@ def update_user_profile(
     }
 
 
-
 @router.delete("/users/{user_id}")
 def delete_user(
     user_id: int,
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
-    user = (
-        db.query(UserModel)
-        .filter(UserModel.id == user_id)
-        .first()
-    )
-
-    if not user:
-        raise HTTPException(
-            status_code=404,
-            detail="Користувача не знайдено"
-        )
-
     if current_user.role == "admin":
         raise HTTPException(
             status_code=403,
             detail="Адміністратор не може видаляти окремі акаунти"
         )
 
-    is_self = current_user.id == user_id
+    user = user_service.get_user_by_id(db, user_id)
 
-    is_head_of_same_family = (
+    # Користувач може видалити власний акаунт.
+    is_self_delete = current_user.id == user.id
+
+    # Голова може видалити звичайного учасника своєї родини.
+    is_head_deleting_member = (
         current_user.role == "head"
         and current_user.family_id is not None
         and current_user.family_id == user.family_id
+        and user.role == "member"
     )
 
-    if not (is_self or is_head_of_same_family):
+    if not is_self_delete and not is_head_deleting_member:
         raise HTTPException(
             status_code=403,
             detail="Недостатньо прав для видалення цього користувача"
         )
 
-    try:
-        # Видаляємо прив'язки OAuth.
-        db.query(OAuthAccountModel).filter(
-            OAuthAccountModel.user_id == user.id
-        ).delete(synchronize_session=False)
-
-        # Викликаємо сервіс, який також призначає нового голову,
-        # якщо видаляється попередній.
-        return user_service.delete_user(db, user)
-
-    except Exception:
-        db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail="Не вдалося видалити акаунт"
-        )
+    return user_service.delete_user(db, user)

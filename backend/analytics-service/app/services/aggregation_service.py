@@ -172,4 +172,4 @@ def delete_family_data(db: Session, family_id: int) -> None:
             model.family_id == family_id
         ).delete(synchronize_session=False)
 
-    db.commit()
+    db.commit() 

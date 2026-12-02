@@ -66,6 +66,12 @@ def change_password(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
+    if not current_user.password_hash:
+        raise HTTPException(
+            status_code=400,
+            detail="Для акаунта ще не встановлено пароль"
+        )
+
     if not verify_password(
         data.old_password,
         current_user.password_hash

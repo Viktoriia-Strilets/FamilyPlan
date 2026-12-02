@@ -67,7 +67,7 @@ class CategoryStatisticsModel(Base):
 
 
 class ProcessedEventModel(Base):
-    """Inbox table preventing duplicate application of RabbitMQ messages."""
+    """Inbox table preventinga duplicate application of RabbitMQ messages."""
 
     __tablename__ = "processed_events"
 

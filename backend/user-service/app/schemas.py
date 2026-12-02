@@ -8,7 +8,7 @@ from datetime import datetime
 
 
 class FamilyCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=2, max_length=50)
 
 
 class FamilyResponse(BaseModel):
@@ -33,9 +33,10 @@ class FamilyAdminResponse(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str
+    username: str = Field(min_length=2, max_length=30)
     email: EmailStr
-    password: str
+    password: str = Field(min_length=4)
+
     invite_code: str | None = None
     family_name: str | None = None
     create_family: bool = False
@@ -47,15 +48,13 @@ class UserLogin(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    username: Optional[str] = None
+    username: Optional[str] = Field(
+        default=None,
+        min_length=3,
+        max_length=30
+    )
     email: Optional[EmailStr] = None
     role: Optional[str] = None
-
-
-class PasswordChangeRequest(BaseModel):
-    old_password: str
-    new_password: str
-
 
 class UserResponse(BaseModel):
     id: int

@@ -122,3 +122,98 @@ def test_expense_updated_event_rebuilds_statistics_without_duplicates(monkeypatc
     finally:
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
+
+
+def test_expense_deleted_event_removes_fact_and_rebuilds_statistics(monkeypatch):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    TestingSession = sessionmaker(bind=engine)
+    monkeypatch.setattr(consumer, "SessionLocal", TestingSession)
+
+    created_event = {
+        "event_id": "event-created-delete-test",
+        "event_type": "budget.expense.created",
+        "occurred_at": "2026-12-01T10:00:00Z",
+        "data": {
+            "expense_id": 10,
+            "family_id": 7,
+            "category": "Food",
+            "amount": 125.50,
+            "date": "2026-12-01T10:00:00",
+            "is_planned": 0,
+        },
+    }
+
+    second_expense = {
+        "event_id": "event-created-second-test",
+        "event_type": "budget.expense.created",
+        "occurred_at": "2026-12-01T11:00:00Z",
+        "data": {
+            "expense_id": 11,
+            "family_id": 7,
+            "category": "Food",
+            "amount": 50.00,
+            "date": "2026-12-01T11:00:00",
+            "is_planned": 0,
+        },
+    }
+
+    deleted_event = {
+        "event_id": "event-deleted-test",
+        "event_type": "budget.expense.deleted",
+        "occurred_at": "2026-12-02T10:00:00Z",
+        "data": {
+            "expense_id": 10,
+            "family_id": 7,
+        },
+    }
+
+    try:
+        assert consumer.process_event_message(
+            json.dumps(created_event).encode("utf-8")
+        ) is True
+
+        assert consumer.process_event_message(
+            json.dumps(second_expense).encode("utf-8")
+        ) is True
+
+        # Видаляємо першу витрату.
+        body = json.dumps(deleted_event).encode("utf-8")
+
+        assert consumer.process_event_message(body) is True
+
+        # Повторна доставка не повинна впливати на результат.
+        assert consumer.process_event_message(body) is True
+
+        db = TestingSession()
+        try:
+            facts = db.query(models.ExpenseFactModel).filter_by(
+                family_id=7
+            ).all()
+
+            assert len(facts) == 1
+            assert facts[0].expense_id == 11
+
+            rows = db.query(models.CategoryStatisticsModel).filter_by(
+                family_id=7,
+                period="2026-12"
+            ).all()
+
+            assert len(rows) == 1
+            assert rows[0].category == "Food"
+            assert rows[0].total_amount == 50.00
+
+            report = db.query(models.ExpenseReportModel).filter_by(
+                family_id=7,
+                period="2026-12"
+            ).one()
+
+            assert report.total_spent == 50.00
+
+            # Дві події створення + одна подія видалення.
+            assert db.query(models.ProcessedEventModel).count() == 3
+        finally:
+            db.close()
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()

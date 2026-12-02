@@ -100,3 +100,19 @@ def publish_item_added_from_budget(item) -> bool:
         "expense_id": item.source_expense_id,
         "family_id": item.family_id,
     })
+
+def publish_purchase_deleted(item, current_user) -> bool:
+    """Notify Budget that a completed purchase was deleted."""
+    if not item.is_purchased:
+        logger.error(
+            "Cannot publish purchase deletion for unpurchased item %s",
+            item.id,
+        )
+        return False
+
+    return publish_event("shopping.purchase.deleted", {
+        "purchase_id": item.id,
+        "source_expense_id": item.source_expense_id,
+        "family_id": item.family_id,
+        "user_id": int(current_user.get("user_id")),
+    })

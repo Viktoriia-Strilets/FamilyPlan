@@ -11,7 +11,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database import SessionLocal
 from app.models import (
-    CategoryStatisticsModel,
     ProcessedEventModel,
 )
 from app.services import aggregation_service
@@ -34,6 +33,16 @@ SUPPORTED_EVENTS = {
     FAMILY_DELETED,
 }
 
+RETRY_EXCHANGE_NAME = "familyplan.retry"
+RETRY_QUEUE_NAME = "analytics.retry"
+RETRY_ROUTING_KEY = "analytics.retry"
+
+DLQ_EXCHANGE_NAME = "familyplan.dead"
+DLQ_QUEUE_NAME = "analytics.dead"
+DLQ_ROUTING_KEY = "analytics.dead"
+
+MAX_RETRIES = 3
+RETRY_DELAY_MS = 10_000
 
 def process_event_message(body: bytes) -> bool:
     """Обробляє RabbitMQ-подію з перевіркою ідемпотентності."""
@@ -92,23 +101,24 @@ def process_event_message(body: bytes) -> bool:
         return True
 
     except IntegrityError:
-        if db is not None and event_id is not None:
-            return (
-                db.query(ProcessedEventModel)
-                .filter_by(event_id=event_id)
-                .first()
-                is not None
-            )
-
-        # Можлива конкурентна обробка тієї самої події.
         if db is not None:
-            return (
-                db.query(ProcessedEventModel)
-                .filter_by(event_id=event_id)
-                .first()
-                is not None
-            )
+            db.rollback()
 
+            # Можлива конкурентна обробка тієї самої події.
+            if event_id is not None:
+                already_processed = (
+                    db.query(ProcessedEventModel)
+                    .filter_by(event_id=event_id)
+                    .first()
+                )
+
+                if already_processed:
+                    return True
+
+        logger.exception(
+            "Integrity error while processing analytics event: %s",
+            event_id,
+        )
         return False
 
     except Exception:
@@ -162,6 +172,53 @@ def _consume_forever(ready_event=None):
                     routing_key=routing_key,
                 )
 
+            # Exchange для повторних спроб.
+            channel.exchange_declare(
+                exchange=RETRY_EXCHANGE_NAME,
+                exchange_type="direct",
+                durable=True,
+            )
+
+            # Черга повторних спроб.
+            channel.queue_declare(
+                queue=RETRY_QUEUE_NAME,
+                durable=True,
+                arguments={
+                    "x-message-ttl": RETRY_DELAY_MS,
+                    "x-dead-letter-exchange": EXCHANGE_NAME,
+                    "x-dead-letter-routing-key": RETRY_ROUTING_KEY,
+                },
+            )
+
+            channel.queue_bind(
+                queue=RETRY_QUEUE_NAME,
+                exchange=RETRY_EXCHANGE_NAME,
+                routing_key=RETRY_ROUTING_KEY,
+            )
+
+            # Черга повідомлень, які не вдалося обробити.
+            channel.exchange_declare(
+                exchange=DLQ_EXCHANGE_NAME,
+                exchange_type="direct",
+                durable=True,
+            )
+
+            channel.queue_declare(
+                queue=DLQ_QUEUE_NAME,
+                durable=True,
+            )
+
+            channel.queue_bind(
+                queue=DLQ_QUEUE_NAME,
+                exchange=DLQ_EXCHANGE_NAME,
+                routing_key=DLQ_ROUTING_KEY,
+            )
+            channel.queue_bind(
+                queue=QUEUE_NAME,
+                exchange=EXCHANGE_NAME,
+                routing_key=RETRY_ROUTING_KEY,
+            )
+
             if ready_event is not None:
                 ready_event.set()
 
@@ -172,11 +229,75 @@ def _consume_forever(ready_event=None):
                     ch.basic_ack(
                         delivery_tag=method.delivery_tag
                     )
-                else:
-                    ch.basic_nack(
-                        delivery_tag=method.delivery_tag,
-                        requeue=False,
+                    return
+
+                headers = (
+                    properties.headers
+                    if properties is not None and properties.headers
+                    else {}
+                )
+
+                retry_count = int(
+                    headers.get("x-analytics-retry-count", 0)
+                )
+
+                if retry_count < MAX_RETRIES:
+                    new_headers = dict(headers)
+                    new_headers["x-analytics-retry-count"] = retry_count + 1
+
+                    logger.warning(
+                        "Analytics event processing failed. "
+                        "Scheduling retry %s/%s",
+                        retry_count + 1,
+                        MAX_RETRIES,
                     )
+
+                    ch.basic_publish(
+                        exchange=RETRY_EXCHANGE_NAME,
+                        routing_key=RETRY_ROUTING_KEY,
+                        body=body,
+                        properties=pika.BasicProperties(
+                            delivery_mode=2,
+                            content_type="application/json",
+                            headers=new_headers,
+                        ),
+                        mandatory=True,
+                    )
+
+                else:
+                    try:
+                        event_id = json.loads(body.decode("utf-8")).get(
+                            "event_id",
+                            "unknown",
+                        )
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        event_id = "unknown"
+
+                    logger.error(
+                        "Analytics event exceeded maximum retries. "
+                        "Sending to DLQ. event_id=%s",
+                        event_id,
+                    )
+
+                    ch.basic_publish(
+                        exchange=DLQ_EXCHANGE_NAME,
+                        routing_key=DLQ_ROUTING_KEY,
+                        body=body,
+                        properties=pika.BasicProperties(
+                            delivery_mode=2,
+                            content_type="application/json",
+                            headers=headers,
+                        ),
+                        mandatory=True,
+                    )
+
+                # Підтверджуємо оригінальне повідомлення лише після
+                # успішної публікації його копії в retry або DLQ.
+                ch.basic_ack(
+                    delivery_tag=method.delivery_tag
+                )
+
+            channel.confirm_delivery()
 
             channel.basic_consume(
                 queue=QUEUE_NAME,

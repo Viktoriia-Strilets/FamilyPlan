@@ -2,7 +2,7 @@
 import os
 import uuid
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, HTTPException
@@ -17,6 +17,7 @@ from app.core.security import (
 )
 from app.core.config import SECRET_KEY, ALGORITHM
 from app.core.dependencies import get_current_user
+from app.services.activity_service import update_family_activity
 from app.database import get_db
 from app import models, schemas
 
@@ -36,7 +37,7 @@ def create_temporary_token(data: dict, purpose: str, minutes: int = 10):
     payload = {
         **data,
         "purpose": purpose,
-        "exp": datetime.utcnow() + timedelta(minutes=minutes)
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=minutes)
     }
 
     return jwt.encode(
@@ -224,6 +225,8 @@ async def google_callback(
         if oauth_account:
             user = oauth_account.user
 
+            update_family_activity(db, user)
+
             access_token = create_user_access_token(user)
 
             return make_frontend_redirect(
@@ -402,11 +405,12 @@ def complete_google_registration(
         db.commit()
         db.refresh(user)
 
+        update_family_activity(db, user)
+        access_token = create_user_access_token(user)
+
     except Exception:
         db.rollback()
         raise
-
-    access_token = create_user_access_token(user)
 
     return {
         "access_token": access_token,

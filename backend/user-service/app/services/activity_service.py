@@ -1,9 +1,20 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.models import FamilyModel, UserModel
 
 
 ACTIVITY_UPDATE_INTERVAL = timedelta(minutes=5)
+
+
+def _to_utc_aware(value: datetime | None) -> datetime | None:
+    """Перетворює дату на timezone-aware UTC."""
+    if value is None:
+        return None
+
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+
+    return value.astimezone(timezone.utc)
 
 
 def update_family_activity(db, user: UserModel):
@@ -21,13 +32,13 @@ def update_family_activity(db, user: UserModel):
     if family is None:
         return
 
-    now = datetime.utcnow()
-    last_activity = family.last_activity_at or family.created_at
+    now = datetime.now(timezone.utc)
 
-    if (
-        last_activity is None
-        or now - last_activity >= ACTIVITY_UPDATE_INTERVAL
-    ):
+    last_activity = _to_utc_aware(
+        family.last_activity_at or family.created_at
+    )
+
+    if last_activity is None or now - last_activity >= ACTIVITY_UPDATE_INTERVAL:
         family.last_activity_at = now
 
         try:

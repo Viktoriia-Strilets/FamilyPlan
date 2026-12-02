@@ -107,7 +107,7 @@ def test_actual_expense_is_not_synced(db):
 
     assert _items(db) == []
 
-
+ 
 def test_non_purchase_plan_is_not_added(db, monkeypatch):
     event = _planned_event(entry_type="expense")
 

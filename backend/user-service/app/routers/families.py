@@ -11,19 +11,6 @@ from app.services import family_service
 
 router = APIRouter(tags=["Families"])
 
-
-@router.post(
-    "/families",
-    response_model=schemas.FamilyResponse,
-    status_code=201
-)
-def create_family(
-    family: schemas.FamilyCreate,
-    db: Session = Depends(get_db)
-):
-    return family_service.create_family(db, family.name)
-
-
 @router.get("/families", response_model=list[schemas.FamilyResponse])
 def get_families(
     db: Session = Depends(get_db),

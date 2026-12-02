@@ -7,88 +7,18 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.auth import get_current_user, verify_internal_api_key
+from app.auth import get_current_user
 from app import models, schemas
 from app.services.item_service import get_family_item
 from app.messaging.publisher import (
     publish_purchase_completed,
     publish_purchase_updated,
+    publish_purchase_deleted,
 )
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Shopping Items"])
 
-
-@router.post(
-    "/internal/items/from-budget",
-    response_model=schemas.ShoppingItemResponse,
-    status_code=status.HTTP_201_CREATED
-)
-def create_item_from_budget(
-    item_data: schemas.BudgetPurchaseCreate,
-    db: Session = Depends(get_db),
-    _: bool = Depends(verify_internal_api_key)
-):
-    # Перевіряємо, чи не створювали цей товар раніше.
-    existing_item = (
-        db.query(models.ShoppingItemModel)
-        .filter(
-            models.ShoppingItemModel.source_expense_id
-            == item_data.expense_id
-        )
-        .first()
-    )
-
-    if existing_item:
-        if existing_item.family_id != item_data.family_id:
-            raise HTTPException(
-                status_code=409,
-                detail="Бюджетний план уже пов'язаний з іншою родиною"
-            )
-
-        return existing_item
-
-    db_item = models.ShoppingItemModel(
-        family_id=item_data.family_id,
-        source_expense_id=item_data.expense_id,
-        created_by=item_data.username,
-        created_by_email=item_data.email,
-        name=item_data.title.strip(),
-        quantity=item_data.quantity,
-        category=item_data.category,
-        estimated_price=item_data.amount,
-        planned_date=item_data.planned_date,
-        is_purchased=False
-    )
-
-    db.add(db_item)
-
-    try:
-        db.commit()
-        db.refresh(db_item)
-    except Exception:
-        db.rollback()
-
-        # Захист від повторного запиту, який міг надійти
-        # одночасно з іншим запитом для того самого плану.
-        existing_item = (
-            db.query(models.ShoppingItemModel)
-            .filter(
-                models.ShoppingItemModel.source_expense_id
-                == item_data.expense_id
-            )
-            .first()
-        )
-
-        if existing_item and existing_item.family_id == item_data.family_id:
-            return existing_item
-
-        raise HTTPException(
-            status_code=500,
-            detail="Не вдалося додати товар зі спланованого бюджету"
-        )
-
-    return db_item
 
 @router.get(
     "/items",
@@ -370,6 +300,47 @@ def delete_item(
         current_user["family_id"],
         db
     )
+
+    if item.is_purchased:
+        if current_user.get("role") != "head":
+            raise HTTPException(
+                status_code=403,
+                detail="Лише голова родини може видаляти придбані товари"
+            )
+
+        # Спочатку фіксуємо видалення у Shopping.
+        item_data = {
+            "id": item.id,
+            "family_id": item.family_id,
+            "source_expense_id": item.source_expense_id,
+            "is_purchased": item.is_purchased,
+        }
+
+        db.delete(item)
+
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise HTTPException(
+                status_code=500,
+                detail="Не вдалося видалити покупку"
+            )
+
+        # Публікуємо подію після успішного видалення.
+        # Поки що це best-effort; Outbox додамо окремо.
+        item_for_event = type("DeletedPurchase", (), item_data)()
+
+        if not publish_purchase_deleted(item_for_event, current_user):
+            logger.error(
+                "Purchase %s was deleted, but deletion event was not published",
+                item_id
+            )
+
+        return {
+            "message": f"Придбану покупку з ID {item_id} видалено"
+        }
+
     if item.source_expense_id is not None:
         raise HTTPException(
             status_code=409,
