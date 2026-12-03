@@ -7,7 +7,10 @@ from sqlalchemy import (
     DateTime,
     Date,
     Numeric,
-    func
+    ForeignKey,
+    UniqueConstraint,
+    func,
+    Boolean,
 )
 
 from app.database import Base
@@ -18,58 +21,44 @@ class ShoppingItemModel(Base):
 
     id = Column(Integer, primary_key=True, index=True)
 
-    # Прив'язка товару до родини
     family_id = Column(Integer, nullable=False, index=True)
+
     source_expense_id = Column(
         Integer,
         nullable=True,
         unique=True,
-        index=True
+        index=True,
     )
+
     created_by = Column(String, nullable=False)
+    created_by_email = Column(String, nullable=True)
 
-    # Email користувача, який створив товар.
-    created_by_email = Column(
-        String,
-        nullable=True
-    )
-
-    # Інформація про товар
     name = Column(String, nullable=False)
     quantity = Column(Integer, nullable=False, default=1)
     category = Column(String, nullable=True)
 
-    # Ціни
     estimated_price = Column(Numeric(12, 2), nullable=True)
     actual_price = Column(Numeric(12, 2), nullable=True)
 
-    # Запланована дата покупки
     planned_date = Column(DateTime(timezone=True), nullable=True)
 
-    # Статус покупки
     is_purchased = Column(Boolean, default=False, nullable=False)
     purchased_at = Column(DateTime(timezone=True), nullable=True)
 
-    # Дата останнього успішного email-нагадування.
-    last_email_reminder_date = Column(
-        Date,
-        nullable=True
-    )
+    last_email_reminder_date = Column(Date, nullable=True)
 
-    # Дати створення та оновлення
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
-        nullable=False
+        nullable=False,
     )
 
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
-        nullable=False
+        nullable=False,
     )
-
 
 
 class ProcessedEventModel(Base):
@@ -77,4 +66,72 @@ class ProcessedEventModel(Base):
 
     event_id = Column(String, primary_key=True)
     event_type = Column(String, nullable=False)
-    processed_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    processed_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class FamilyMemberCacheModel(Base):
+    """Локальний кеш зареєстрованих учасників родин."""
+
+    __tablename__ = "family_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(Integer, nullable=False, unique=True, index=True)
+    family_id = Column(Integer, nullable=False, index=True)
+
+    email = Column(String, nullable=False)
+    username = Column(String, nullable=True)
+    role = Column(String, nullable=True)
+
+    has_google_oauth = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+    
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+
+class ReminderEmailLogModel(Base):
+    """Журнал успішно відправлених щоденних дайджестів."""
+
+    __tablename__ = "reminder_email_logs"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "family_id",
+            "recipient_email",
+            "reminder_date",
+            name="uq_reminder_family_recipient_date",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    family_id = Column(Integer, nullable=False, index=True)
+    recipient_email = Column(String, nullable=False)
+    reminder_date = Column(Date, nullable=False, index=True)
+
+    sent_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )

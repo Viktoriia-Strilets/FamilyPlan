@@ -121,3 +121,272 @@
   flex-shrink: 0;
   margin-left: 12px;
 }
+
+.reminders-panel {
+  margin: 24px 0;
+  padding: 22px;
+  border: 1px solid #e5a000;
+  border-radius: 16px;
+  background: #fffaf0;
+  box-shadow: 0 4px 14px rgba(120, 80, 0, 0.08);
+}
+
+.reminders-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.reminders-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.reminders-icon {
+  font-size: 30px;
+}
+
+.reminders-title h2 {
+  margin: 0;
+  font-size: 20px;
+  color: #78350f;
+}
+
+.reminders-title p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: #92400e;
+}
+
+.reminders-total {
+  padding: 7px 12px;
+  border-radius: 20px;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.reminder-group {
+  padding: 14px 16px;
+  margin-top: 12px;
+  border-radius: 10px;
+}
+
+.reminder-group h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.reminder-danger {
+  background: #fee2e2;
+  border-left: 4px solid #dc2626;
+  color: #991b1b;
+}
+
+.reminder-warning {
+  background: #fef3c7;
+  border-left: 4px solid #d97706;
+  color: #92400e;
+}
+
+.reminder-item {
+  padding: 7px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.reminder-item + .reminder-item {
+  border-top: 1px solid rgba(120, 80, 0, 0.12);
+}
+
+@media (max-width: 600px) {
+  .reminders-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .reminders-panel {
+    padding: 16px;
+  }
+}
+.reminder-info {
+  background: #dbeafe;
+  border-left: 4px solid #2563eb;
+  color: #1e40af;
+}
+/* Основна панель */
+.reminders-panel {
+  margin: 24px 0;
+  border: 1px solid #e5a000;
+  border-radius: 16px;
+  background: #fffaf0;
+  box-shadow: 0 4px 14px rgba(120, 80, 0, 0.08);
+  overflow: hidden;
+}
+
+/* Прибираємо стандартний маркер */
+.reminders-main > summary,
+.reminder-group > summary,
+.reminder-item-details > summary {
+  list-style: none;
+}
+
+.reminders-main > summary::-webkit-details-marker,
+.reminder-group > summary::-webkit-details-marker,
+.reminder-item-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Заголовок основної панелі */
+.reminders-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px;
+  cursor: pointer;
+}
+
+.reminders-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.reminders-icon {
+  font-size: 30px;
+}
+
+.reminders-title h2 {
+  margin: 0;
+  font-size: 20px;
+  color: #78350f;
+}
+
+.reminders-title p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: #92400e;
+}
+
+.reminders-header-right,
+.reminder-group-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reminders-total,
+.reminder-group-count {
+  padding: 7px 12px;
+  border-radius: 20px;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.reminders-chevron {
+  display: inline-block;
+  font-size: 22px;
+  transition: transform 0.2s ease;
+}
+
+details[open] > summary .reminders-chevron {
+  transform: rotate(180deg);
+}
+
+.reminders-content {
+  padding: 0 22px 20px;
+}
+
+/* Групи нагадувань */
+.reminder-group {
+  margin-top: 12px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.reminder-group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.reminder-danger {
+  background: #fee2e2;
+  border-left: 4px solid #dc2626;
+  color: #991b1b;
+}
+
+.reminder-warning {
+  background: #fef3c7;
+  border-left: 4px solid #d97706;
+  color: #92400e;
+}
+
+.reminder-info {
+  background: #dbeafe;
+  border-left: 4px solid #2563eb;
+  color: #1e40af;
+}
+
+.reminder-group-count {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+/* Окремі товари */
+.reminder-items {
+  padding: 0 14px 12px;
+}
+
+.reminder-item-details {
+  margin-top: 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.reminder-item-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.reminder-item-content {
+  padding: 0 12px 12px;
+  font-size: 13px;
+}
+
+.reminder-item-content p {
+  margin: 0 0 6px;
+}
+
+.reminder-item-content span {
+  opacity: 0.7;
+}
+
+@media (max-width: 600px) {
+  .reminders-header {
+    padding: 16px;
+  }
+
+  .reminders-content {
+    padding: 0 16px 16px;
+  }
+
+  .reminders-title h2 {
+    font-size: 17px;
+  }
+}

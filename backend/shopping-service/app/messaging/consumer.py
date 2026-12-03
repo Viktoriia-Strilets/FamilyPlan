@@ -24,6 +24,9 @@ ROUTING_KEYS = [
     "budget.plan.updated",
     "budget.plan.deleted",
     "budget.purchase.add_to_shopping",
+    "family.member.created",
+    "family.member.updated",
+    "family.member.deleted",
     "family.deleted",
 ]
 
@@ -39,6 +42,58 @@ def _date(value):
         str(value).replace("Z", "+00:00")
     )
 
+def sync_family_member(db, data: dict):
+    """Create or update a family member in the local cache."""
+
+    user_id = int(data["user_id"])
+    family_id = data.get("family_id")
+    email = (data.get("email") or "").strip()
+    has_google_oauth = bool(
+        data.get("has_google_oauth", False)
+    )
+    
+    member = db.query(
+        models.FamilyMemberCacheModel
+    ).filter_by(user_id=user_id).first()
+
+    # Учасники без email не можуть отримувати листи.
+    # Якщо email видалили, прибираємо старий запис із кешу.
+    if not email or family_id is None:
+        if member is not None:
+            db.delete(member)
+            db.flush()
+        return
+
+    if member is None:
+        member = models.FamilyMemberCacheModel(
+            user_id=user_id,
+            family_id=int(family_id),
+            email=email,
+            username=data.get("username"),
+            role=data.get("role"),
+            has_google_oauth=has_google_oauth,
+        )
+        db.add(member)
+    else:
+        member.family_id = int(family_id)
+        member.email = email
+        member.username = data.get("username")
+        member.role = data.get("role")
+        member.has_google_oauth = has_google_oauth
+
+    db.flush()
+
+
+def delete_family_member(db, data: dict):
+    """Remove a family member from the local cache."""
+
+    db.query(
+        models.FamilyMemberCacheModel
+    ).filter_by(
+        user_id=int(data["user_id"]),
+    ).delete(synchronize_session=False)
+
+    db.flush()
 
 def sync_planned_expense(db, data: dict):
     """Update an existing Shopping projection of a Budget purchase."""
@@ -170,8 +225,11 @@ def delete_family_data(db, family_id: int):
         family_id=family_id
     ).delete(synchronize_session=False)
 
-    db.flush()
+    db.query(models.FamilyMemberCacheModel).filter_by(
+        family_id=family_id
+    ).delete(synchronize_session=False)
 
+    db.flush()
 
 def process_budget_event(body: bytes) -> bool:
     """Process Budget and family events idempotently."""
@@ -211,8 +269,16 @@ def process_budget_event(body: bytes) -> bool:
                 return publisher.publish_item_added_from_budget(item)
 
             return True
+        if event_type in (
+            "family.member.created",
+            "family.member.updated",
+        ):
+            sync_family_member(db, data)
 
-        if event_type == "budget.plan.updated":
+        elif event_type == "family.member.deleted":
+            delete_family_member(db, data)
+
+        elif event_type == "budget.plan.updated":
             sync_planned_expense(db, data)
 
         elif event_type == "budget.plan.deleted":

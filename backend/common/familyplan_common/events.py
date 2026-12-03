@@ -19,6 +19,9 @@ SHOPPING_PURCHASE_COMPLETED = "shopping.purchase.completed"
 
 # User / Family events
 FAMILY_DELETED = "family.deleted"
+FAMILY_MEMBER_CREATED = "family.member.created"
+FAMILY_MEMBER_UPDATED = "family.member.updated"
+FAMILY_MEMBER_DELETED = "family.member.deleted"
 
 
 def expense_upserted(expense, email=None) -> dict:

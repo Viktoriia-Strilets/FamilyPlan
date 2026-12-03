@@ -9,6 +9,12 @@ from app.models import UserModel, FamilyModel, OAuthAccountModel
 from app.core.security import get_password_hash
 from app.messaging.publisher import publish_family_deleted
 
+from app.messaging.publisher import (
+    publish_family_deleted,
+    publish_family_member_created,
+    publish_family_member_updated,
+    publish_family_member_deleted,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +110,12 @@ def register_user(db: Session, user_data):
     except Exception:
         db.rollback()
         raise
+
+    if not publish_family_member_created(db_user):
+        logger.error(
+            "Не вдалося опублікувати створення учасника %s",
+            db_user.id,
+        )
 
     return db_user
 
@@ -209,12 +221,20 @@ def update_user(
         db.rollback()
         raise
 
+    if not publish_family_member_updated(user):
+        logger.error(
+            "Не вдалося опублікувати оновлення учасника %s",
+            user.id,
+        )
+
     return user
 
 
 def delete_user(db: Session, user: UserModel):
     family_id = user.family_id
+    deleted_user_id = user.id
     deleted_family_id = None
+    promoted_user_id = None
 
     try:
         # Видаляємо OAuth-прив'язки користувача.
@@ -255,6 +275,7 @@ def delete_user(db: Session, user: UserModel):
 
                 if not remaining_heads:
                     remaining_users[0].role = "head"
+                    promoted_user_id = remaining_users[0].id
 
         db.commit()
 
@@ -263,16 +284,36 @@ def delete_user(db: Session, user: UserModel):
         logger.exception("Помилка видалення користувача")
         raise
 
-    # Подію надсилаємо після успішного commit.
+    # Події публікуємо лише після успішного commit.
     if deleted_family_id is not None:
-        try:
-            publish_family_deleted(deleted_family_id)
-        except Exception:
-            logger.exception(
-                "Не вдалося опублікувати подію видалення родини %s",
-                deleted_family_id
+        if not publish_family_deleted(deleted_family_id):
+            logger.error(
+                "Не вдалося опублікувати видалення родини %s",
+                deleted_family_id,
+            )
+    elif family_id is not None:
+        if not publish_family_member_deleted(
+            deleted_user_id,
+            family_id,
+        ):
+            logger.error(
+                "Не вдалося опублікувати видалення учасника %s",
+                deleted_user_id,
             )
 
+    if promoted_user_id is not None:
+        promoted_user = (
+            db.query(UserModel)
+            .filter(UserModel.id == promoted_user_id)
+            .first()
+        )
+
+        if promoted_user and not publish_family_member_updated(promoted_user):
+            logger.error(
+                "Не вдалося опублікувати зміну ролі учасника %s",
+                promoted_user_id,
+            )
+            
     return {
         "message": "Акаунт успішно видалено",
         "family_deleted": deleted_family_id is not None

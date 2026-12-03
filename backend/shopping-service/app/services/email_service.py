@@ -1,103 +1,154 @@
 
+import logging
 import os
-import ssl
 import smtplib
+import ssl
 
 from datetime import date
 from email.message import EmailMessage
 
 
+logger = logging.getLogger(__name__)
+
+
+def format_items(items):
+    """Формує текстовий список товарів."""
+
+    lines = []
+
+    for item in items:
+        name = item["name"]
+        quantity = item.get("quantity", 1)
+        category = item.get("category", "Загальні")
+        planned_date = item.get("planned_date")
+
+        line = f"• {name} — кількість: {quantity}"
+
+        if category:
+            line += f", категорія: {category}"
+
+        if planned_date:
+            line += f", дата: {planned_date.strftime('%d.%m.%Y')}"
+
+        lines.append(line)
+
+    return "\n".join(lines)
+
+
 def send_reminder_email(
     recipient_email: str,
-    item_name: str,
-    quantity: int,
-    planned_date: date,
-    overdue: bool
-):
-    """
-    Надсилає email-нагадування про заплановану
-    або прострочену покупку.
-    """
+    overdue_items: list,
+    today_items: list,
+    tomorrow_items: list,
+    today: date,
+) -> bool:
+    """Відправляє один щоденний дайджест учаснику родини."""
 
-    smtp_host = os.getenv("SMTP_HOST")
-    smtp_port = int(os.getenv("SMTP_PORT", "2525"))
+    all_items = overdue_items + today_items + tomorrow_items
+
+    if not all_items:
+        return False
+
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+
     smtp_username = os.getenv("SMTP_USERNAME")
     smtp_password = os.getenv("SMTP_PASSWORD")
 
-    from_email = (
-        os.getenv("SMTP_FROM_EMAIL")
-        or smtp_username
+    from_email = os.getenv(
+        "SMTP_FROM_EMAIL",
+        smtp_username or "",
     )
 
-    if not all([
-        smtp_host,
-        smtp_username,
-        smtp_password,
-        from_email,
-        recipient_email
-    ]):
-        raise RuntimeError(
-            "Не налаштовані SMTP-параметри"
-        )
-
-    if overdue:
-        subject = (
-            f"FamilyPlan: прострочена покупка — {item_name}"
-        )
-
-        status_text = (
-            "Термін покупки цього товару вже минув."
-        )
-    else:
-        subject = (
-            f"FamilyPlan: час купити — {item_name}"
-        )
-
-        status_text = (
-            "Сьогодні заплановано придбати цей товар."
+    if not smtp_username or not smtp_password:
+        raise ValueError(
+            "SMTP_USERNAME and SMTP_PASSWORD must be configured"
         )
 
     message = EmailMessage()
 
-    message["Subject"] = subject
+    message["Subject"] = (
+        "FamilyPlan: нагадування про покупки — "
+        f"{today.strftime('%d.%m.%Y')}"
+    )
+
     message["From"] = from_email
     message["To"] = recipient_email
 
-    message.set_content(
-        f"""
-Вітаємо!
+    sections = [
+        (
+            "ПРОСТРОЧЕНІ ПОКУПКИ",
+            overdue_items,
+        ),
+        (
+            "ПОКУПКИ НА СЬОГОДНІ",
+            today_items,
+        ),
+        (
+            "ПОКУПКИ НА ЗАВТРА",
+            tomorrow_items,
+        ),
+    ]
 
-FamilyPlan нагадує про покупку.
+    body = [
+        "Вітаємо!",
+        "",
+        "FamilyPlan нагадує про заплановані покупки вашої родини.",
+        "",
+    ]
 
-Товар: {item_name}
-Кількість: {quantity}
-Запланована дата: {planned_date.strftime("%d.%m.%Y")}
+    for title, items in sections:
+        if not items:
+            continue
 
-{status_text}
+        body.append(title)
+        body.append("-" * len(title))
+        body.append(format_items(items))
+        body.append("")
 
-Перейдіть до FamilyPlan, щоб переглянути список покупок.
+    body.extend([
+        "Бажаємо вдалих покупок!",
+        "",
+        "FamilyPlan",
+    ])
 
-Це автоматичне повідомлення.
-"""
-    )
+    message.set_content("\n".join(body))
 
     context = ssl.create_default_context()
 
-    with smtplib.SMTP(
-        smtp_host,
-        smtp_port,
-        timeout=20
-    ) as server:
+    try:
+        with smtplib.SMTP(
+            smtp_host,
+            smtp_port,
+            timeout=20,
+        ) as server:
 
-        server.ehlo()
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
 
-        server.starttls(context=context)
+            # Gmail SMTP: AUTH LOGIN.
+            server.auth(
+                "LOGIN",
+                lambda challenge=None: (
+                    smtp_username
+                    if challenge is None
+                    else smtp_password
+                ),
+            )
 
-        server.ehlo()
+            server.send_message(message)
 
-        server.login(
-            smtp_username,
-            smtp_password
+        logger.info(
+            "Digest email successfully sent to %s",
+            recipient_email,
         )
 
-        server.send_message(message)
+        return True
+
+    except Exception:
+        logger.exception(
+            "Failed to send digest email to %s",
+            recipient_email,
+        )
+        raise

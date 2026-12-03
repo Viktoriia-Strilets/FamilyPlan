@@ -18,6 +18,10 @@ from app.core.security import (
 from app.core.config import SECRET_KEY, ALGORITHM
 from app.core.dependencies import get_current_user
 from app.services.activity_service import update_family_activity
+from app.messaging.publisher import (
+    publish_family_member_created,
+    publish_family_member_updated,
+)
 from app.database import get_db
 from app import models, schemas
 
@@ -204,6 +208,8 @@ async def google_callback(
                 )
 
             db.commit()
+
+            publish_family_member_updated(user)
 
             return make_frontend_redirect(
                 google_linked="1"
@@ -404,6 +410,8 @@ def complete_google_registration(
         db.add(oauth_account)
         db.commit()
         db.refresh(user)
+
+        publish_family_member_created(user)
 
         update_family_activity(db, user)
         access_token = create_user_access_token(user)

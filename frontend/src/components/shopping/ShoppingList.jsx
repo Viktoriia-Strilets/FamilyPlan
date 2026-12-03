@@ -121,7 +121,93 @@ export default function ShoppingList() {
     <section className="page-section">
       <div className="page-heading"><div><span className="eyebrow">ПОКУПКИ РОДИНИ</span><h1>Список покупок</h1><p>Збирайте потреби родини та відстежуйте фактичну вартість.</p></div><span className="heading-icon">▣</span></div>
       {error && <div className="alert alert-error">{error}</div>}
-      {reminders.length > 0 && <div className="reminder-stack">{reminders.map((r, i) => <div key={`${r.item_id}-${i}`} className={`alert ${r.level === 'danger' ? 'alert-error' : 'alert-warning'}`}>{r.text}</div>)}</div>}
+      {reminders.length > 0 && (
+        <section className="reminders-panel">
+          <details className="reminders-main">
+            <summary className="reminders-header">
+              <div className="reminders-title">
+                <span className="reminders-icon">🔔</span>
+                <div>
+                  <h2>Нагадування про покупки</h2>
+                  <p>Не забудьте про заплановані покупки родини</p>
+                </div>
+              </div>
+
+              <div className="reminders-header-right">
+                <span className="reminders-total">
+                  {reminders.length} {
+                    reminders.length === 1
+                      ? 'товар'
+                      : reminders.length >= 2 && reminders.length <= 4
+                        ? 'товари'
+                        : 'товарів'
+                  }
+                </span>
+                <span className="reminders-chevron">⌄</span>
+              </div>
+            </summary>
+
+            <div className="reminders-content">
+              {[
+                {
+                  level: 'danger',
+                  title: '⚠️ Прострочені',
+                },
+                {
+                  level: 'warning',
+                  title: '📅 Потрібно купити сьогодні',
+                },
+                {
+                  level: 'info',
+                  title: '📅 Заплановано на завтра',
+                },
+              ].map(group => {
+                const items = reminders.filter(
+                  r => r.level === group.level
+                );
+
+                if (items.length === 0) return null;
+
+                return (
+                  <details
+                    className={`reminder-group reminder-${group.level}`}
+                    key={group.level}
+                  >
+                    <summary className="reminder-group-header">
+                      <span>{group.title}</span>
+                      <div className="reminder-group-right">
+                        <span className="reminder-group-count">
+                          {items.length}
+                        </span>
+                        <span className="reminders-chevron">⌄</span>
+                      </div>
+                    </summary>
+
+                    <div className="reminder-items">
+                      {items.map(r => (
+                        <details
+                          className="reminder-item-details"
+                          key={r.item_id}
+                        >
+                          <summary className="reminder-item-summary">
+                            <span>{r.text}</span>
+                            <span className="reminders-chevron">⌄</span>
+                          </summary>
+
+                          <div className="reminder-item-content">
+                            <p>{r.text}</p>
+                            <span>ID товару: {r.item_id}</span>
+                          </div>
+                        </details>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          </details>
+        </section>
+      )}
 
       <div className="shopping-summary">
         <div><span>Активні покупки</span><strong>{activeItems.length}</strong></div>
