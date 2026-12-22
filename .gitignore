@@ -116,3 +116,5 @@ temp/
 *.orig
 
 run.txt
+# Kubernetes frontend configuration
+!frontend/.env.k8s
