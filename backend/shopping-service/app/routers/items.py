@@ -161,9 +161,18 @@ async def mark_item_as_purchased(
         db.rollback()
         raise HTTPException(status_code=500, detail="Не вдалося зберегти покупку")
 
-    # Budget receives the purchase asynchronously; no direct HTTP dependency.
+    # Budget receives the purchase asynchronously
     if budget_amount is not None:
-        published = publish_purchase_completed(item, current_user, budget_amount, purchase_date)
+        budget_total_amount = (
+            float(budget_amount) * int(item.quantity or 1)
+        )
+
+        published = publish_purchase_completed(
+            item,
+            current_user,
+            budget_total_amount,
+            purchase_date
+        )
         if not published:
             # The Shopping record remains authoritative; surface that Budget sync is pending.
             logger = __import__("logging").getLogger(__name__)
@@ -251,10 +260,14 @@ def edit_purchased_item(
     if budget_amount is not None:
         purchase_date = item.purchased_at or datetime.now(timezone.utc)
 
+        budget_total_amount = (
+            float(budget_amount) * int(item.quantity or 1)
+        )
+
         published = publish_purchase_updated(
             item,
             current_user,
-            budget_amount,
+            budget_total_amount,
             purchase_date
         )
 

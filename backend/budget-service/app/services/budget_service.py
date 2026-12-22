@@ -192,13 +192,18 @@ def calculate_budget_summary(
             planned_amount = limits_by_category.get(category, 0.0)
 
         spent = spent_by_category[category]
+        planned_expenses_amount = planned_by_category[category]
 
         category_budgets.append({
             "category": category,
             "planned_amount": planned_amount,
             "spent": spent,
-            "planned_expenses": planned_by_category[category],
-            "remaining_budget": planned_amount - spent
+            "planned_expenses": planned_expenses_amount,
+            "remaining_budget": (
+                planned_amount
+                - spent
+                - planned_expenses_amount
+            )
         })
 
     return {
@@ -208,7 +213,9 @@ def calculate_budget_summary(
         "total_spent": total_spent,
         "total_planned_expenses": total_planned_expenses,
         "remaining_budget": (
-            budget.total_planned_budget - total_spent
+            budget.total_planned_budget
+            - total_spent
+            - total_planned_expenses
         ),
         "currency": budget.currency,
         "start_date": budget.start_date,
