@@ -1,6 +1,14 @@
+from datetime import datetime
+
 from sqlalchemy.orm import Session
 
 from app import models
+
+
+def _month_number(period: str) -> int:
+    """Перетворює YYYY-MM на порядковий номер місяця."""
+    year, month = map(int, period.split("-"))
+    return year * 12 + month
 
 
 def forecast_future_expenses(
@@ -9,53 +17,74 @@ def forecast_future_expenses(
 ):
     reports = (
         db.query(models.ExpenseReportModel)
-        .filter(models.ExpenseReportModel.family_id == family_id)
-        .order_by(models.ExpenseReportModel.period)
+        .filter(
+            models.ExpenseReportModel.family_id == family_id
+        )
+        .order_by(models.ExpenseReportModel.period.asc())
         .all()
     )
 
     if len(reports) < 2:
-        last_spent = (
-            reports[-1].total_spent
-            if reports
-            else 10000.0
-        )
-
-        predicted = last_spent * 1.05
-
         return {
             "period": "Наступний місяць",
-            "predicted_amount": round(predicted, 2),
+            "predicted_amount": None,
             "basis_description": (
-                "Прогноз на основі останнього періоду "
-                "з урахуванням коефіцієнта 5%"
-            )
+                "Недостатньо даних для прогнозу. "
+                "Потрібні фактичні витрати щонайменше за два місяці."
+            ),
         }
 
-    total_historical = sum(
-        report.total_spent for report in reports
-    )
+    # Беремо не більше трьох останніх звітних місяців.
+    recent_reports = reports[-3:]
 
-    average_spent = total_historical / len(reports)
+    # Перевіряємо, чи місяці йдуть послідовно.
+    month_numbers = [
+        _month_number(report.period)
+        for report in recent_reports
+    ]
 
-    previous_spent = reports[-2].total_spent
-    last_spent = reports[-1].total_spent
+    if any(
+        month_numbers[index] - month_numbers[index - 1] != 1
+        for index in range(1, len(month_numbers))
+    ):
+        return {
+            "period": "Наступний місяць",
+            "predicted_amount": None,
+            "basis_description": (
+                "Недостатньо послідовних місячних даних "
+                "для надійного прогнозу."
+            ),
+        }
 
-    trend_factor = (
-        last_spent / previous_spent
-        if previous_spent > 0
-        else 1.0
-    )
+    amounts = [
+        float(report.total_spent or 0)
+        for report in recent_reports
+    ]
 
-    predicted_amount = average_spent * (
-        (trend_factor + 1.0) / 2.0
-    )
+    if len(amounts) == 2:
+        # Для двох місяців більшу вагу має останній.
+        predicted_amount = (
+            amounts[-2] * 0.4
+            + amounts[-1] * 0.6
+        )
+    else:
+        # Для трьох місяців ваги: 20%, 30%, 50%.
+        predicted_amount = (
+            amounts[-3] * 0.2
+            + amounts[-2] * 0.3
+            + amounts[-1] * 0.5
+        )
 
     return {
         "period": "Наступний місяць",
-        "predicted_amount": round(predicted_amount, 2),
+        "predicted_amount": round(
+            max(0, predicted_amount),
+            2
+        ),
         "basis_description": (
-            f"Бізнес-аналіз на основі {len(reports)} "
-            "попередніх звітів із розрахунком тренду."
-        )
+            "Прогноз розраховано методом зваженого "
+            f"середнього за {len(recent_reports)} "
+            "послідовні місяці фактичних витрат. "
+            "Останній місяць має найбільшу вагу."
+        ),
     }

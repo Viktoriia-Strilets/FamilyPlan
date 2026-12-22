@@ -30,5 +30,5 @@ class CategoryStatResponse(BaseModel):
 
 class ForecastResponse(BaseModel):
     period: str
-    predicted_amount: float
+    predicted_amount: Optional[float] = None
     basis_description: str

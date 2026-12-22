@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.database import SessionLocal
 from app.models import (
     ProcessedEventModel,
+    CategoryStatisticsModel,
 )
 from app.services import aggregation_service
 
