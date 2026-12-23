@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-service
+  namespace: familyplan
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: user-service
+  template:
+    metadata:
+      labels:
+        app: user-service
+    spec:
+      initContainers:
+        - name: wait-for-database
+          image: postgres:15-alpine
+          command: ["sh", "-c"]
+          args:
+            - until pg_isready -h user-db -p 5432 -U "$POSTGRES_USER" -d user_db; do echo "Waiting for user-db"; sleep 2; done
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: familyplan-env
+                  key: POSTGRES_USER
+        - name: wait-for-rabbitmq
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - until nc -z rabbitmq 5672; do echo "Waiting for RabbitMQ"; sleep 2; done
+      containers:
+        - name: user-service
+          image: familyplan/user-service:k8s
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: familyplan-env
+          env:
+            - name: GOOGLE_REDIRECT_URI
+              value: "http://localhost:8080/auth/google/callback"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: user-service-db
+                  key: DATABASE_URL
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
