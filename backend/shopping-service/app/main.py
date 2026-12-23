@@ -12,12 +12,19 @@ from app.routers import items, recommendations, reminders
 from app.services.reminder_service import process_due_reminders
 from app.messaging.consumer import start_consumer
 
+from prometheus_fastapi_instrumentator import Instrumentator
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Shopping Service",
     version="2.0"
+)
+
+Instrumentator().instrument(app).expose(
+    app,
+    endpoint="/metrics",
+    include_in_schema=False,
 )
 
 scheduler = None

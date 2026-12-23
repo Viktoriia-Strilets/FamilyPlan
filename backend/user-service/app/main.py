@@ -10,6 +10,7 @@ from app.core.security import get_password_hash
 from app.models import UserModel
 from app.routers import auth, users, families, admin, oauth
 
+from prometheus_fastapi_instrumentator import Instrumentator
 
 def seed_super_admin():
     db = SessionLocal()
@@ -45,6 +46,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="User Service", version="1.0", lifespan=lifespan)
+
+Instrumentator().instrument(app).expose(
+    app,
+    endpoint="/metrics",
+    include_in_schema=False,
+)
 
 app.add_middleware(
     CORSMiddleware,
