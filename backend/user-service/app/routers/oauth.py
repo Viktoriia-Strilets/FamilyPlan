@@ -197,6 +197,10 @@ async def google_callback(
                         status_code=409,
                         detail="До цього акаунта вже прив'язаний інший Google-акаунт"
                     )
+
+                # Оновлюємо актуальний підтверджений Google email.
+                user_google_account.email = email
+
             else:
                 db.add(
                     models.OAuthAccountModel(
@@ -230,6 +234,14 @@ async def google_callback(
 
         if oauth_account:
             user = oauth_account.user
+
+            email_changed = oauth_account.email != email
+
+            if email_changed:
+                oauth_account.email = email
+                db.commit()
+
+                publish_family_member_updated(user)
 
             update_family_activity(db, user)
 

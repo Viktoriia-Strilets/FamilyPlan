@@ -37,6 +37,7 @@ def create_member(
     email="user@test.com",
     username="Test User",
     role="member",
+    has_google_oauth=True,
 ):
     member = models.FamilyMemberCacheModel(
         user_id=user_id,
@@ -44,6 +45,7 @@ def create_member(
         email=email,
         username=username,
         role=role,
+        has_google_oauth=has_google_oauth,
     )
     db.add(member)
     db.commit()
@@ -198,6 +200,27 @@ def test_family_without_registered_members_does_not_send_email(db):
     assert result == 0
     assert sent_emails == []
 
+def test_member_without_google_oauth_does_not_receive_reminder(db):
+    today = date(2026, 11, 12)
+
+    create_member(
+        db,
+        user_id=1,
+        email="unverified@test.com",
+        has_google_oauth=False,
+    )
+    create_item(db, "Молоко", today)
+
+    sent_emails = []
+
+    result = process_due_reminders(
+        db,
+        today=today,
+        sender=lambda **kwargs: sent_emails.append(kwargs),
+    )
+
+    assert result == 0
+    assert sent_emails == []
 
 def test_empty_digest_does_not_send_email(db):
     today = date(2026, 11, 12)

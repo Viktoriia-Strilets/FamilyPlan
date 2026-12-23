@@ -1,22 +1,29 @@
-# RabbitMQ: події між мікросервісами
+# RabbitMQ та обмін повідомленнями
 
-## Призначення
+## 1. Призначення RabbitMQ
 
-RabbitMQ використовується для асинхронної передачі фактів про фактичні витрати з Budget Service до Analytics Service. Аналітика не опитує бюджетну БД і не залежить від її структури.
+RabbitMQ використовується у FamilyPlan як брокер повідомлень для асинхронної взаємодії між мікросервісами.
 
-## Топологія
+Основне призначення інтеграції — передача інформації про фактичні витрати з Budget Service до Analytics Service.
+
+Це дозволяє Analytics Service отримувати оновлення без прямого доступу до бази даних Budget Service.
+
+## 2. Архітектура обміну повідомленнями
+
+У системі використовується Topic Exchange:
 
 - Exchange: `familyplan.events`
 - Тип: `topic`
 - Routing key: `budget.expense.created`
 - Queue: `analytics.budget-events`
-- Durable exchange, queue та persistent messages.
 
-Publisher: `backend/budget-service/app/messaging/publisher.py`.
+Publisher розташований у Budget Service.
 
-Consumer: `backend/analytics-service/app/messaging/consumer.py`.
+Consumer розташований у Analytics Service.
 
-## Формат повідомлення
+## 3. Формат події
+
+Приклад структури повідомлення:
 
 ```json
 {
@@ -34,41 +41,74 @@ Consumer: `backend/analytics-service/app/messaging/consumer.py`.
 }
 ```
 
-## Послідовність
+Значення є демонстраційними. Реальні дані формуються Budget Service.
 
-1. Budget Service зберігає фактичну витрату в `budget_db`.
-2. Після успішного commit викликає `publish_expense_created`.
-3. Publisher надсилає persistent-повідомлення до topic exchange.
-4. Analytics Consumer отримує повідомлення з `analytics.budget-events`.
-5. Consumer перевіряє `event_id` у `processed_events`.
-6. Якщо подія нова, збільшує `category_statistics.total_amount` для пари `family_id + category + period` та фіксує `event_id`.
-7. Consumer підтверджує повідомлення через ACK. Повторно доставлене повідомлення не застосовується вдруге.
+## 4. Послідовність обробки
 
-Планові витрати не публікуються як фактичні. Подія створюється після реального додавання витрати або завершення запланованої витрати покупкою.
+1. Користувач додає фактичну витрату.
+2. Budget Service зберігає витрату у власній базі даних.
+3. Після успішного commit викликається механізм публікації події.
+4. Publisher надсилає повідомлення до `familyplan.events`.
+5. RabbitMQ маршрутизує повідомлення до `analytics.budget-events`.
+6. Analytics Consumer отримує повідомлення.
+7. Consumer перевіряє, чи оброблялася подія раніше.
+8. Якщо подія нова, Analytics Service оновлює відповідну статистику.
+9. Після успішної обробки повідомлення підтверджується через ACK.
 
-## Налаштування
+## 5. Надійність обробки
 
-У `.env`:
+У реалізації передбачені:
+
+- durable exchange;
+- durable queue;
+- persistent messages;
+- ручне підтвердження обробки повідомлень;
+- перевірка повторної обробки подій через `event_id`;
+- механізми повторної обробки та Dead Letter Queue для відповідних сценаріїв.
+
+Ідемпотентність дозволяє уникати повторного врахування однієї події в аналітичних даних.
+
+## 6. Налаштування підключення
+
+Підключення до RabbitMQ виконується через змінні середовища.
+
+Приклад конфігурації:
+
 ```dotenv
 RABBITMQ_USER=familyplan
-RABBITMQ_PASSWORD=change_to_url_safe_password
+RABBITMQ_PASSWORD=CHANGE_ME_TO_A_RANDOM_SECRET
+RABBITMQ_URL=amqp://familyplan:CHANGE_ME_TO_A_RANDOM_SECRET@rabbitmq:5672/%2F
 ```
 
-Docker Compose формує `RABBITMQ_URL` для сервісів. RabbitMQ Management UI: `http://localhost:15672`.
+Це лише приклад. Не використовуй placeholder як реальний пароль.
 
-## Перевірка
+## 7. Перевірка роботи
 
-1. Запустити `docker compose up --build -d`.
-2. Створити фактичну витрату або позначити покупку придбаною з фактичною ціною.
-3. Перевірити логи:
-   ```powershell
-   docker compose logs -f budget-service analytics-service rabbitmq
-   ```
-4. Перевірити статистику категорій через Analytics API:
-   `GET http://localhost:8004/analytics/categories/YYYY-MM`.
+Після запуску системи можна переглянути логи:
 
-Якщо подія не з'являється, перевірити `RABBITMQ_URL`, доступність RabbitMQ та логи обох сервісів.
+```powershell
+docker compose logs -f budget-service analytics-service rabbitmq
+```
 
-## Надійність
+Для перевірки потрібно:
 
-Повідомлення та черга durable, повідомлення persistent, consumer використовує manual ACK та ідемпотентність. Поточна реалізація не має Transactional Outbox: короткочасна недоступність брокера після commit може призвести до втрати події. Це свідоме спрощення навчальної реалізації, яке варто зазначити у звіті.
+1. Створити фактичну витрату.
+2. Переконатися, що Budget Service опублікував повідомлення.
+3. Перевірити отримання повідомлення Analytics Service.
+4. Переконатися, що аналітична статистика оновилася.
+
+RabbitMQ Management UI доступний за адресою:
+
+```text
+http://localhost:15672
+```
+
+за умови, що порт опубліковано в Docker Compose.
+
+## 8. Обмеження
+
+Поточний механізм публікує повідомлення після commit транзакції бази даних.
+
+Якщо RabbitMQ стає недоступним у проміжку між збереженням витрати та успішною публікацією, подія може бути втрачена.
+
+Для усунення цього ризику можна реалізувати Transactional Outbox, який забезпечить збереження події разом із бізнес-транзакцією.

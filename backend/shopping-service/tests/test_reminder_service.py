@@ -37,6 +37,7 @@ def create_member(
     email="user@test.com",
     username="Test User",
     role="member",
+    has_google_oauth=True,
 ):
     member = models.FamilyMemberCacheModel(
         user_id=user_id,
@@ -44,6 +45,7 @@ def create_member(
         email=email,
         username=username,
         role=role,
+        has_google_oauth=has_google_oauth,
     )
     db.add(member)
     db.commit()
