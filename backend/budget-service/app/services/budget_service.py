@@ -123,22 +123,30 @@ def calculate_budget_summary(
         if int(expense.is_planned) == 1
     ]
 
+    def expense_total_value(expense):
+        """
+        Повертає загальну суму операції.
+
+        Для покупки amount — ціна за одиницю,
+        тому враховуємо quantity.
+        Для звичайної витрати amount — повна сума.
+        """
+        amount = float(expense.amount or 0)
+
+        if expense.entry_type == "purchase":
+            quantity = float(expense.quantity or 1)
+            return amount * quantity
+
+        return amount
+
+
     total_spent = sum(
-        (expense.amount for expense in actual_expenses),
+        (expense_total_value(expense) for expense in actual_expenses),
         0
     )
 
-    def planned_value(expense):
-        # Для товарного плану amount — ціна за одиницю.
-        quantity = (
-            float(expense.quantity or 1)
-            if expense.entry_type == "purchase"
-            else 1.0
-        )
-        return float(expense.amount or 0) * quantity
-
     total_planned_expenses = sum(
-        (planned_value(expense) for expense in planned_expenses),
+        (expense_total_value(expense) for expense in planned_expenses),
         0
     )
 
@@ -167,10 +175,12 @@ def calculate_budget_summary(
         if category not in allowed_categories:
             category = OTHER_CATEGORY
 
+        expense_value = expense_total_value(expense)
+
         if int(expense.is_planned) == 1:
-            planned_by_category[category] += planned_value(expense)
+            planned_by_category[category] += expense_value
         else:
-            spent_by_category[category] += expense.amount
+            spent_by_category[category] += expense_value
 
     # Сума вручну встановлених лімітів.
     manually_allocated = sum(

@@ -116,3 +116,58 @@ def publish_purchase_deleted(item, current_user) -> bool:
         "family_id": item.family_id,
         "user_id": int(current_user.get("user_id")),
     })
+
+def _shopping_plan_payload(item, current_user):
+    """Build a payload for a Shopping-originated planned purchase."""
+    return {
+        "shopping_item_id": item.id,
+        "family_id": item.family_id,
+        "user_id": int(current_user.get("user_id")),
+        "username": current_user.get("username") or item.created_by,
+        "email": current_user.get("email") or item.created_by_email,
+        "title": item.name,
+        # Нуль означає, що орієнтовну ціну ще не вказано.
+        "amount": float(item.estimated_price or 0),
+        "quantity": float(item.quantity or 1),
+        "category": item.category or "Загальні",
+        "entry_type": "purchase",
+        "is_planned": 1,
+        "date": item.planned_date.isoformat() if item.planned_date else None,
+    }
+
+
+def publish_plan_created(item, current_user) -> bool:
+    """Notify Budget about a new Shopping-originated planned purchase."""
+    if item.source_expense_id is not None or item.is_purchased:
+        return False
+
+    return publish_event(
+        "shopping.plan.created",
+        _shopping_plan_payload(item, current_user),
+    )
+
+
+def publish_plan_updated(item, current_user) -> bool:
+    """Notify Budget about an updated Shopping-originated planned purchase."""
+    if item.source_expense_id is not None or item.is_purchased:
+        return False
+
+    return publish_event(
+        "shopping.plan.updated",
+        _shopping_plan_payload(item, current_user),
+    )
+
+
+def publish_plan_deleted(item, current_user) -> bool:
+    """Notify Budget that a Shopping-originated planned purchase was deleted."""
+    if item.source_expense_id is not None or item.is_purchased:
+        return False
+
+    return publish_event(
+        "shopping.plan.deleted",
+        {
+            "shopping_item_id": item.id,
+            "family_id": item.family_id,
+            "user_id": int(current_user.get("user_id")),
+        },
+    )

@@ -27,6 +27,9 @@ FAMILY_DELETED = "family.deleted"
 PURCHASE_UPDATED = "shopping.purchase.updated"
 ITEM_ADDED_FROM_BUDGET = "shopping.item.added_from_budget"
 PURCHASE_DELETED = "shopping.purchase.deleted"
+SHOPPING_PLAN_CREATED = "shopping.plan.created"
+SHOPPING_PLAN_UPDATED = "shopping.plan.updated"
+SHOPPING_PLAN_DELETED = "shopping.plan.deleted"
 
 def delete_family_data(db, family_id: int):
     """
@@ -67,6 +70,9 @@ def process_purchase_event(body: bytes) -> bool:
             PURCHASE_DELETED,
             FAMILY_DELETED,
             ITEM_ADDED_FROM_BUDGET,
+            SHOPPING_PLAN_CREATED,
+            SHOPPING_PLAN_UPDATED,
+            SHOPPING_PLAN_DELETED,
         ):
             return True
 
@@ -143,6 +149,107 @@ def process_purchase_event(body: bytes) -> bool:
                         )
 
                     expense.shopping_item_id = shopping_item_id
+            elif event_type in (
+                SHOPPING_PLAN_CREATED,
+                SHOPPING_PLAN_UPDATED,
+            ):
+                shopping_item_id = int(data["shopping_item_id"])
+
+                expense = db.query(
+                    models.ExpenseModel
+                ).join(
+                    models.FamilyBudgetModel,
+                    models.ExpenseModel.budget_id
+                    == models.FamilyBudgetModel.id,
+                ).filter(
+                    models.ExpenseModel.shopping_item_id == shopping_item_id,
+                    models.FamilyBudgetModel.family_id == family_id,
+                    models.ExpenseModel.entry_type == "purchase",
+                ).first()
+
+                # Оновлення не повинно створювати відсутній план.
+                # Створюємо відсутній план або оновлюємо наявний.
+                # Фактичні покупки не перезаписуємо подіями плану.
+                if expense is None or int(expense.is_planned or 0) == 1:
+                    plan_date = (
+                        _parse_date(data["date"])
+                        if data.get("date")
+                        else datetime.utcnow()
+                    )
+
+                    budget = db.query(
+                        models.FamilyBudgetModel
+                    ).filter(
+                        models.FamilyBudgetModel.family_id == family_id,
+                        models.FamilyBudgetModel.start_date <= plan_date,
+                        models.FamilyBudgetModel.end_date >= plan_date,
+                    ).first()
+
+                    if budget is None:
+                        raise ValueError(
+                            "No budget period covers the planned purchase date"
+                        )
+
+                    amount = float(data.get("amount") or 0)
+                    quantity = float(data.get("quantity") or 1)
+
+                    if amount < 0:
+                        raise ValueError("Planned amount cannot be negative")
+
+                    if quantity <= 0:
+                        raise ValueError("Planned quantity must be positive")
+
+                    if expense is None:
+                        expense = models.ExpenseModel(
+                            budget_id=budget.id,
+                            user_id=int(data["user_id"]),
+                            username=data.get("username"),
+                            user_email=data.get("email"),
+                            title=str(data["title"]).strip(),
+                            amount=amount,
+                            category=data.get("category") or "Загальні",
+                            entry_type="purchase",
+                            quantity=quantity,
+                            is_planned=1,
+                            date=plan_date,
+                            shopping_item_id=shopping_item_id,
+                            source_purchase_id=None,
+                        )
+                        db.add(expense)
+                    else:
+                        expense.budget_id = budget.id
+                        expense.user_id = int(data["user_id"])
+                        expense.username = data.get("username")
+                        expense.user_email = data.get("email")
+                        expense.title = str(data["title"]).strip()
+                        expense.amount = amount
+                        expense.category = data.get("category") or "Загальні"
+                        expense.entry_type = "purchase"
+                        expense.quantity = quantity
+                        expense.date = plan_date
+                        expense.is_planned = 1
+                        expense.shopping_item_id = shopping_item_id
+                        expense.source_purchase_id = None
+
+            elif event_type == SHOPPING_PLAN_DELETED:
+                shopping_item_id = int(data["shopping_item_id"])
+
+                expense = db.query(
+                    models.ExpenseModel
+                ).join(
+                    models.FamilyBudgetModel,
+                    models.ExpenseModel.budget_id
+                    == models.FamilyBudgetModel.id,
+                ).filter(
+                    models.ExpenseModel.shopping_item_id == shopping_item_id,
+                    models.FamilyBudgetModel.family_id == family_id,
+                    models.ExpenseModel.entry_type == "purchase",
+                    models.ExpenseModel.is_planned == 1,
+                    models.ExpenseModel.source_purchase_id.is_(None),
+                ).first()
+
+                if expense is not None:
+                    db.delete(expense)       
 
             elif event_type == FAMILY_DELETED:
                 delete_family_data(db, family_id)
@@ -178,7 +285,25 @@ def process_purchase_event(body: bytes) -> bool:
                 ).first()
 
                 is_update = expense is not None
+                # Якщо покупка походить із Shopping, шукаємо її
+                # попередній план за shopping_item_id.
+                if expense is None:
+                    expense = db.query(
+                        models.ExpenseModel
+                    ).join(
+                        models.FamilyBudgetModel,
+                        models.ExpenseModel.budget_id
+                        == models.FamilyBudgetModel.id,
+                    ).filter(
+                        models.ExpenseModel.shopping_item_id == purchase_id,
+                        models.FamilyBudgetModel.family_id == family_id,
+                        models.ExpenseModel.entry_type == "purchase",
+                        models.ExpenseModel.is_planned == 1,
+                        models.ExpenseModel.source_purchase_id.is_(None),
+                    ).first()
 
+                    if expense is not None:
+                        is_update = True
                 source_expense_id = data.get("source_expense_id")
 
                 # Якщо фактичної витрати ще немає,
@@ -308,6 +433,9 @@ def _consume_forever(ready_event=None):
                 PURCHASE_DELETED,
                 FAMILY_DELETED,
                 ITEM_ADDED_FROM_BUDGET,
+                SHOPPING_PLAN_CREATED,
+                SHOPPING_PLAN_UPDATED,
+                SHOPPING_PLAN_DELETED,
             ):
                 channel.queue_bind(
                     queue=QUEUE_NAME,

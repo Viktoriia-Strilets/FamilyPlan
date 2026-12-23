@@ -14,6 +14,9 @@ from app.messaging.publisher import (
     publish_purchase_completed,
     publish_purchase_updated,
     publish_purchase_deleted,
+    publish_plan_created,
+    publish_plan_updated,
+    publish_plan_deleted,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,6 +78,12 @@ def create_item(
     db.add(db_item)
     db.commit()
     db.refresh(db_item)
+    published = publish_plan_created(db_item, current_user)
+    if not published:
+        logger.error(
+            "Shopping item %s saved but plan event could not be published",
+            db_item.id
+        )
 
     return db_item
 
@@ -113,6 +122,7 @@ def update_item(
 
     db.commit()
     db.refresh(item)
+    publish_plan_updated(item, current_user)
 
     return item
 
@@ -163,14 +173,18 @@ async def mark_item_as_purchased(
 
     # Budget receives the purchase asynchronously
     if budget_amount is not None:
-        budget_total_amount = (
-            float(budget_amount) * int(item.quantity or 1)
-        )
+        quantity = int(item.quantity or 1)
+
+        if actual_price is not None:
+            # actual_price — фактична ціна за одиницю.
+            budget_unit_amount = float(actual_price)
+        else:
+            budget_unit_amount = float(item.estimated_price)
 
         published = publish_purchase_completed(
             item,
             current_user,
-            budget_total_amount,
+            budget_unit_amount,
             purchase_date
         )
         if not published:
@@ -249,26 +263,21 @@ def edit_purchased_item(
             detail="Не вдалося оновити дані покупки"
         )
 
-    # Для Budget використовуємо фактичну суму.
-    # Якщо її немає — орієнтовну суму зі списку покупок.
-    budget_amount = (
-        item.actual_price
-        if item.actual_price is not None
-        else item.estimated_price
-    )
+    quantity = int(item.quantity or 1)
 
-    if budget_amount is not None:
-        purchase_date = item.purchased_at or datetime.now(timezone.utc)
+    if item.actual_price is not None:
+        budget_unit_amount = float(item.actual_price)
+    elif item.estimated_price is not None:
+        budget_unit_amount = float(item.estimated_price)
+    else:
+        budget_unit_amount = None
 
-        budget_total_amount = (
-            float(budget_amount) * int(item.quantity or 1)
-        )
-
+    if budget_unit_amount is not None:
         published = publish_purchase_updated(
             item,
             current_user,
-            budget_total_amount,
-            purchase_date
+            budget_unit_amount,
+            item.purchased_at or datetime.now(timezone.utc)
         )
 
         if not published:
@@ -362,7 +371,7 @@ def delete_item(
                 "Видаліть відповідний план у розділі бюджету."
             )
         )
-
+    publish_plan_deleted(item, current_user)
     db.delete(item)
     db.commit()
 

@@ -6,7 +6,19 @@ import {
 } from '../../api/shoppingService';
 
 const money = value => value == null ? '—' : `${Number(value).toLocaleString('uk-UA')} ₴`;
-const categories = ['Продукти','Побутова хімія','Дім','Здоров’я','Одяг','Техніка','Інше'];
+const categories = [
+  'Продукти',
+  'Побутова хімія',
+  'Дім',
+  'Комунальні послуги',
+  'Транспорт',
+  'Здоров’я',
+  'Освіта',
+  'Розваги',
+  'Одяг',
+  'Техніка',
+  'Інше'
+];
 
 export default function ShoppingList() {
   const [items, setItems] = useState([]);
@@ -250,17 +262,22 @@ export default function ShoppingList() {
               <div className="shopping-item-price">
                 <strong>
                   {money(
-                    item.actual_price ??
-                    (
-                      item.estimated_price != null
-                        ? Number(item.estimated_price) * Number(item.quantity || 1)
-                        : null
-                    )
+                    item.is_purchased
+                      ? (
+                          item.actual_price != null
+                            ? Number(item.actual_price) * Number(item.quantity || 1)
+                            : null
+                        )
+                      : (
+                          item.estimated_price != null
+                            ? Number(item.estimated_price) * Number(item.quantity || 1)
+                            : null
+                        )
                   )}
                 </strong>
 
                 <small>
-                  {item.actual_price != null
+                  {item.is_purchased
                     ? 'Фактична сума покупки'
                     : 'Орієнтовна сума'}
                 </small>
@@ -273,7 +290,7 @@ export default function ShoppingList() {
                     type="number"
                     min="0.01"
                     step="0.01"
-                    placeholder="Факт. сума"
+                    placeholder="Факт. ціна за одиницю"
                     value={actualPrices[item.id] ?? ''}
                     onChange={e =>
                       setActualPrices(v => ({
