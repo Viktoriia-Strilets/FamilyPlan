@@ -6,7 +6,19 @@ import {
 } from '../../api/shoppingService';
 
 const money = value => value == null ? '—' : `${Number(value).toLocaleString('uk-UA')} ₴`;
-const categories = ['Продукти','Побутова хімія','Дім','Здоров’я','Одяг','Техніка','Інше'];
+const categories = [
+  'Продукти',
+  'Побутова хімія',
+  'Дім',
+  'Комунальні послуги',
+  'Транспорт',
+  'Здоров’я',
+  'Освіта',
+  'Розваги',
+  'Одяг',
+  'Техніка',
+  'Інше'
+];
 
 export default function ShoppingList() {
   const [items, setItems] = useState([]);
@@ -21,6 +33,7 @@ export default function ShoppingList() {
   const [editing, setEditing] = useState(null);
   const [actualPrices, setActualPrices] = useState({});
   const [form, setForm] = useState({ name: '', quantity: 1, category: 'Продукти', estimated_price: '', planned_date: '' });
+  const [purchaseDates, setPurchaseDates] = useState({});
 
   const load = async () => {
     setLoading(true); setError('');
@@ -39,6 +52,15 @@ export default function ShoppingList() {
 
   const activeItems = useMemo(() => items.filter(i => !i.is_purchased), [items]);
   const filteredItems = activeItems.filter(i => filter === 'Усі' || (i.category || 'Інше') === filter);
+
+  const getLocalDate = () => {
+    const now = new Date();
+    const offset = now.getTimezoneOffset();
+
+    return new Date(now.getTime() - offset * 60000)
+      .toISOString()
+      .slice(0, 10);
+  };
 
   const submit = async e => {
     e.preventDefault(); setBusy(true); setError('');
@@ -70,6 +92,7 @@ export default function ShoppingList() {
 
   const buy = async item => {
     const price = actualPrices[item.id];
+    const purchaseDate = purchaseDates[item.id] || getLocalDate();
 
     if (
       price === undefined ||
@@ -85,13 +108,18 @@ export default function ShoppingList() {
     setError('');
 
     try {
-      await markItemAsPurchased(item.id, price);
+      await markItemAsPurchased(item.id, price, purchaseDate);
       setActualPrices(prev => {
         const updated = { ...prev };
         delete updated[item.id];
         return updated;
       });
       await load();
+      setPurchaseDates(prev => {
+        const updated = { ...prev };
+        delete updated[item.id];
+        return updated;
+      });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -105,7 +133,93 @@ export default function ShoppingList() {
     <section className="page-section">
       <div className="page-heading"><div><span className="eyebrow">ПОКУПКИ РОДИНИ</span><h1>Список покупок</h1><p>Збирайте потреби родини та відстежуйте фактичну вартість.</p></div><span className="heading-icon">▣</span></div>
       {error && <div className="alert alert-error">{error}</div>}
-      {reminders.length > 0 && <div className="reminder-stack">{reminders.map((r, i) => <div key={`${r.item_id}-${i}`} className={`alert ${r.level === 'danger' ? 'alert-error' : 'alert-warning'}`}>{r.text}</div>)}</div>}
+      {reminders.length > 0 && (
+        <section className="reminders-panel">
+          <details className="reminders-main">
+            <summary className="reminders-header">
+              <div className="reminders-title">
+                <span className="reminders-icon">🔔</span>
+                <div>
+                  <h2>Нагадування про покупки</h2>
+                  <p>Не забудьте про заплановані покупки родини</p>
+                </div>
+              </div>
+
+              <div className="reminders-header-right">
+                <span className="reminders-total">
+                  {reminders.length} {
+                    reminders.length === 1
+                      ? 'товар'
+                      : reminders.length >= 2 && reminders.length <= 4
+                        ? 'товари'
+                        : 'товарів'
+                  }
+                </span>
+                <span className="reminders-chevron">⌄</span>
+              </div>
+            </summary>
+
+            <div className="reminders-content">
+              {[
+                {
+                  level: 'danger',
+                  title: '⚠️ Прострочені',
+                },
+                {
+                  level: 'warning',
+                  title: '📅 Потрібно купити сьогодні',
+                },
+                {
+                  level: 'info',
+                  title: '📅 Заплановано на завтра',
+                },
+              ].map(group => {
+                const items = reminders.filter(
+                  r => r.level === group.level
+                );
+
+                if (items.length === 0) return null;
+
+                return (
+                  <details
+                    className={`reminder-group reminder-${group.level}`}
+                    key={group.level}
+                  >
+                    <summary className="reminder-group-header">
+                      <span>{group.title}</span>
+                      <div className="reminder-group-right">
+                        <span className="reminder-group-count">
+                          {items.length}
+                        </span>
+                        <span className="reminders-chevron">⌄</span>
+                      </div>
+                    </summary>
+
+                    <div className="reminder-items">
+                      {items.map(r => (
+                        <details
+                          className="reminder-item-details"
+                          key={r.item_id}
+                        >
+                          <summary className="reminder-item-summary">
+                            <span>{r.text}</span>
+                            <span className="reminders-chevron">⌄</span>
+                          </summary>
+
+                          <div className="reminder-item-content">
+                            <p>{r.text}</p>
+                            <span>ID товару: {r.item_id}</span>
+                          </div>
+                        </details>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          </details>
+        </section>
+      )}
 
       <div className="shopping-summary">
         <div><span>Активні покупки</span><strong>{activeItems.length}</strong></div>
@@ -148,17 +262,22 @@ export default function ShoppingList() {
               <div className="shopping-item-price">
                 <strong>
                   {money(
-                    item.actual_price ??
-                    (
-                      item.estimated_price != null
-                        ? Number(item.estimated_price) * Number(item.quantity || 1)
-                        : null
-                    )
+                    item.is_purchased
+                      ? (
+                          item.actual_price != null
+                            ? Number(item.actual_price) * Number(item.quantity || 1)
+                            : null
+                        )
+                      : (
+                          item.estimated_price != null
+                            ? Number(item.estimated_price) * Number(item.quantity || 1)
+                            : null
+                        )
                   )}
                 </strong>
 
                 <small>
-                  {item.actual_price != null
+                  {item.is_purchased
                     ? 'Фактична сума покупки'
                     : 'Орієнтовна сума'}
                 </small>
@@ -171,11 +290,22 @@ export default function ShoppingList() {
                     type="number"
                     min="0.01"
                     step="0.01"
-                    placeholder="Факт. сума"
+                    placeholder="Факт. ціна за одиницю"
                     value={actualPrices[item.id] ?? ''}
                     onChange={e =>
                       setActualPrices(v => ({
                         ...v,
+                        [item.id]: e.target.value
+                      }))
+                    }
+                  />
+                  <input
+                    aria-label={`Фактична дата покупки ${item.name}`}
+                    type="date"
+                    value={purchaseDates[item.id] || getLocalDate()}
+                    onChange={e =>
+                      setPurchaseDates(prev => ({
+                        ...prev,
                         [item.id]: e.target.value
                       }))
                     }

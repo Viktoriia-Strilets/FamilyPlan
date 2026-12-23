@@ -10,11 +10,15 @@ from app.core.security import get_password_hash
 from app.models import UserModel
 from app.routers import auth, users, families, admin, oauth
 
+from prometheus_fastapi_instrumentator import Instrumentator
 
 def seed_super_admin():
     db = SessionLocal()
     try:
         from app.core.config import ADMIN_EMAIL, ADMIN_USERNAME, ADMIN_PASSWORD
+
+        if not ADMIN_PASSWORD:
+            return
 
         existing_admin = (
             db.query(UserModel)
@@ -43,6 +47,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="User Service", version="1.0", lifespan=lifespan)
 
+Instrumentator().instrument(app).expose(
+    app,
+    endpoint="/metrics",
+    include_in_schema=False,
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
@@ -68,3 +78,9 @@ app.include_router(oauth.router)
 @app.get("/")
 def root():
     return {"message": "User Service is running"}
+
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}

@@ -1,3 +1,11 @@
+import os
+
+# App startup creates tables; use an isolated SQLite engine in tests.
+os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["SECRET_KEY"] = "test-secret-key-for-analytics-only"
+os.environ.setdefault("ALGORITHM", "HS256")
+os.environ["DISABLE_RABBITMQ_CONSUMER"] = "true"
+
 import pytest
 
 from fastapi.testclient import TestClient
@@ -65,6 +73,7 @@ def create_token(
 ):
     payload = {
         "sub": email,
+        "user_id": 1,
         "family_id": family_id,
         "role": role,
         "username": username

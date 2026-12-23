@@ -1,0 +1,17 @@
+# ==========================================
+# ANALYTICS DATABASE
+# ==========================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics-db
+  namespace: familyplan
+spec:
+  type: ClusterIP
+  selector:
+    app: analytics-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432

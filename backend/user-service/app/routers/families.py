@@ -11,26 +11,16 @@ from app.services import family_service
 
 router = APIRouter(tags=["Families"])
 
-
-@router.post(
-    "/families",
-    response_model=schemas.FamilyResponse,
-    status_code=201
-)
-def create_family(
-    family: schemas.FamilyCreate,
-    db: Session = Depends(get_db)
-):
-    return family_service.create_family(db, family.name)
-
-
 @router.get("/families", response_model=list[schemas.FamilyResponse])
 def get_families(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user),
 ):
     if current_user.role == "admin":
-        return db.query(models.FamilyModel).all()
+        raise HTTPException(
+            status_code=403,
+            detail="Для перегляду інформації про родини використовуйте /admin/families"
+        )
 
     if not current_user.family_id:
         return []
@@ -52,13 +42,13 @@ def update_family(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
-    if current_user.role != "admin" and (
+    if (
         current_user.role != "head"
         or current_user.family_id != family_id
     ):
         raise HTTPException(
             status_code=403,
-            detail="Недостатньо прав для редагування цієї родини"
+            detail="Редагувати родину може тільки її голова"
         )
 
     return family_service.update_family(
@@ -74,7 +64,7 @@ def delete_family(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
-    if current_user.role != "admin" and (
+    if (
         current_user.role != "head"
         or current_user.family_id != family_id
     ):
@@ -96,8 +86,8 @@ def get_family_members(
     current_user: UserModel = Depends(get_current_user)
 ):
     if (
-        current_user.role != "admin"
-        and current_user.family_id != family_id
+        current_user.role == "admin"
+        or current_user.family_id != family_id
     ):
         raise HTTPException(
             status_code=403,
@@ -105,3 +95,5 @@ def get_family_members(
         )
 
     return family_service.get_family_members(db, family_id)
+
+

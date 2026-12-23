@@ -1,5 +1,5 @@
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app import models
 
@@ -16,7 +16,7 @@ def test_admin_can_find_and_delete_inactive_family(
     )
 
     # Створюємо родину, неактивну понад 180 днів.
-    old_date = datetime.utcnow() - timedelta(days=200)
+    old_date = datetime.now(timezone.utc) - timedelta(days=200)
 
     inactive_family = models.FamilyModel(
         name="InactiveFamilyUnique",
@@ -84,3 +84,53 @@ def test_admin_can_find_and_delete_inactive_family(
     )
 
     assert deleted_family is None
+
+def test_admin_cannot_delete_active_family(
+    client,
+    db_session,
+    create_admin,
+):
+    """Адміністратор не може видалити активну родину."""
+
+    create_admin(
+        email="admin-active@test.com",
+        password="SuperSecretPassword123",
+    )
+
+    active_family = models.FamilyModel(
+        name="ActiveFamilyUnique",
+        invite_code="ACTIVE1",
+        created_at=datetime.now(timezone.utc),
+        last_activity_at=datetime.now(timezone.utc),
+    )
+
+    db_session.add(active_family)
+    db_session.commit()
+    db_session.refresh(active_family)
+
+    family_id = active_family.id
+
+    login = client.post(
+        "/users/login",
+        json={
+            "email": "admin-active@test.com",
+            "password": "SuperSecretPassword123",
+        },
+    )
+
+    token = login.json()["access_token"]
+
+    response = client.delete(
+        f"/admin/families/{family_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 403
+
+    family = (
+        db_session.query(models.FamilyModel)
+        .filter(models.FamilyModel.id == family_id)
+        .first()
+    )
+
+    assert family is not None

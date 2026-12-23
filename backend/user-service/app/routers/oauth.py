@@ -2,7 +2,7 @@
 import os
 import uuid
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, HTTPException
@@ -12,11 +12,16 @@ from jose import jwt, JWTError
 
 from app.core.oauth import oauth
 from app.core.security import (
-    create_access_token,
+    create_user_access_token,
     get_password_hash
 )
 from app.core.config import SECRET_KEY, ALGORITHM
 from app.core.dependencies import get_current_user
+from app.services.activity_service import update_family_activity
+from app.messaging.publisher import (
+    publish_family_member_created,
+    publish_family_member_updated,
+)
 from app.database import get_db
 from app import models, schemas
 
@@ -36,7 +41,7 @@ def create_temporary_token(data: dict, purpose: str, minutes: int = 10):
     payload = {
         **data,
         "purpose": purpose,
-        "exp": datetime.utcnow() + timedelta(minutes=minutes)
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=minutes)
     }
 
     return jwt.encode(
@@ -192,6 +197,10 @@ async def google_callback(
                         status_code=409,
                         detail="До цього акаунта вже прив'язаний інший Google-акаунт"
                     )
+
+                # Оновлюємо актуальний підтверджений Google email.
+                user_google_account.email = email
+
             else:
                 db.add(
                     models.OAuthAccountModel(
@@ -203,6 +212,8 @@ async def google_callback(
                 )
 
             db.commit()
+
+            publish_family_member_updated(user)
 
             return make_frontend_redirect(
                 google_linked="1"
@@ -224,12 +235,17 @@ async def google_callback(
         if oauth_account:
             user = oauth_account.user
 
-            access_token = create_access_token({
-                "sub": user.email,
-                "username": user.username,
-                "role": user.role,
-                "family_id": user.family_id
-            })
+            email_changed = oauth_account.email != email
+
+            if email_changed:
+                oauth_account.email = email
+                db.commit()
+
+                publish_family_member_updated(user)
+
+            update_family_activity(db, user)
+
+            access_token = create_user_access_token(user)
 
             return make_frontend_redirect(
                 access_token=access_token
@@ -407,16 +423,14 @@ def complete_google_registration(
         db.commit()
         db.refresh(user)
 
+        publish_family_member_created(user)
+
+        update_family_activity(db, user)
+        access_token = create_user_access_token(user)
+
     except Exception:
         db.rollback()
         raise
-
-    access_token = create_access_token({
-        "sub": user.email,
-        "username": user.username,
-        "role": user.role,
-        "family_id": user.family_id
-    })
 
     return {
         "access_token": access_token,

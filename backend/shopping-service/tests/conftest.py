@@ -6,10 +6,8 @@ from datetime import datetime, timedelta, timezone
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["SECRET_KEY"] = "test_secret_key_for_shopping_service"
 
-os.environ.setdefault(
-    "ENABLE_EMAIL_REMINDERS",
-    "false"
-)
+os.environ["ENABLE_EMAIL_REMINDERS"] = "false"
+os.environ["DISABLE_RABBITMQ_CONSUMER"] = "true"
 
 import pytest
 
@@ -70,26 +68,12 @@ def client(db):
 
     app.dependency_overrides.clear()
 
+
 @pytest.fixture(autouse=True)
-def mock_budget_service(monkeypatch):
-    async def fake_send_purchase_to_budget(**kwargs):
-        return {
-            "message": "Покупку передано до Budget Service"
-        }
-
-    async def fake_complete_planned_expense(**kwargs):
-        return {
-            "message": "Заплановану витрату завершено"
-        }
-
+def mock_rabbitmq_publisher(monkeypatch):
     monkeypatch.setattr(
-        "app.routers.items.send_purchase_to_budget",
-        fake_send_purchase_to_budget
-    )
-
-    monkeypatch.setattr(
-        "app.routers.items.complete_planned_expense",
-        fake_complete_planned_expense
+        "app.routers.items.publish_purchase_completed",
+        lambda *args, **kwargs: True,
     )
 
 @pytest.fixture
@@ -102,6 +86,7 @@ def token_headers():
     ):
         payload = {
             "sub": email,
+            "user_id": abs(hash(email)) % 100000 + 1,
             "username": username,
             "family_id": family_id,
             "role": role,

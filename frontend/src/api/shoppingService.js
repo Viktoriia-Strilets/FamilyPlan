@@ -17,7 +17,7 @@ export async function updateShoppingItem(id, data) {
   }));
 }
 
-export async function markItemAsPurchased(id, actualPrice) {
+export async function markItemAsPurchased(id, actualPrice, purchaseDate) {
   const price = Number(actualPrice);
 
   if (
@@ -27,8 +27,12 @@ export async function markItemAsPurchased(id, actualPrice) {
     price <= 0
   ) {
     throw new Error(
-      'Вкажіть фактичну ціну покупки, більшу за нуль.'
+      'Вкажіть фактичну суму покупки, більшу за нуль.'
     );
+  }
+
+  if (!purchaseDate) {
+    throw new Error('Вкажіть фактичну дату покупки.');
   }
 
   return handleResponse(
@@ -37,6 +41,7 @@ export async function markItemAsPurchased(id, actualPrice) {
       headers: getHeaders(),
       body: JSON.stringify({
         actual_price: price,
+        purchase_date: `${purchaseDate}T12:00:00`,
       }),
     })
   );

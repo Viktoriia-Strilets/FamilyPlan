@@ -1,0 +1,17 @@
+# ==========================================
+# BUDGET DATABASE
+# ==========================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: budget-db
+  namespace: familyplan
+spec:
+  type: ClusterIP
+  selector:
+    app: budget-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432

@@ -9,6 +9,7 @@ os.environ.setdefault(
 )
 
 os.environ.setdefault("ALGORITHM", "HS256")
+os.environ["DISABLE_RABBITMQ_CONSUMER"] = "true"
 
 import pytest
 
@@ -94,6 +95,7 @@ def auth_headers():
     ):
         payload = {
             "sub": email,
+            "user_id": abs(hash(email)) % 100000 + 1,
             "role": role,
             "family_id": family_id,
             "username": username or email.split("@")[0],

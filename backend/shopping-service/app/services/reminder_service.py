@@ -2,7 +2,7 @@
 import logging
 import os
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
@@ -15,14 +15,11 @@ logger = logging.getLogger(__name__)
 
 
 def get_local_planned_date(planned_date):
-    """
-    Перетворює дату покупки на локальну дату
-    відповідно до часового поясу FamilyPlan.
-    """
+    """Перетворює дату покупки на локальну дату родини."""
 
     timezone_name = os.getenv(
         "REMINDER_TIMEZONE",
-        "Europe/Kyiv"
+        "Europe/Kyiv",
     )
 
     timezone = ZoneInfo(timezone_name)
@@ -33,92 +30,172 @@ def get_local_planned_date(planned_date):
     return planned_date.date()
 
 
+def serialize_item(item, planned_date):
+    """Готує інформацію про товар для email."""
+
+    return {
+        "name": item.name,
+        "quantity": item.quantity or 1,
+        "category": item.category or "Загальні",
+        "planned_date": planned_date,
+    }
+
+
 def process_due_reminders(
     db: Session,
     today: date | None = None,
-    sender=None
+    sender=None,
 ) -> int:
     """
-    Надсилає email для товарів, дата покупки яких
-    настала або вже минула.
+    Формує та відправляє щоденні дайджести учасникам родин.
 
-    Повторне нагадування одному користувачу
-    про один товар протягом того самого дня
-    не надсилається.
+    Повертає кількість успішно відправлених листів.
     """
 
     if today is None:
         timezone_name = os.getenv(
             "REMINDER_TIMEZONE",
-            "Europe/Kyiv"
+            "Europe/Kyiv",
         )
-
-        today = datetime.now(
-            ZoneInfo(timezone_name)
-        ).date()
+        today = datetime.now(ZoneInfo(timezone_name)).date()
 
     if sender is None:
         sender = send_reminder_email
 
+    tomorrow = today + timedelta(days=1)
+
+    # Отримуємо всі активні покупки із запланованою датою.
     items = (
         db.query(models.ShoppingItemModel)
         .filter(
             models.ShoppingItemModel.is_purchased.is_(False),
-            models.ShoppingItemModel.planned_date.isnot(None)
+            models.ShoppingItemModel.planned_date.isnot(None),
         )
         .all()
     )
 
-    sent_count = 0
+    # Групуємо покупки за родинами.
+    family_digests = {}
 
     for item in items:
+        planned_date = get_local_planned_date(item.planned_date)
 
-        planned_date = get_local_planned_date(
-            item.planned_date
+        if planned_date > tomorrow:
+            continue
+
+        family_id = item.family_id
+
+        if family_id not in family_digests:
+            family_digests[family_id] = {
+                "overdue_items": [],
+                "today_items": [],
+                "tomorrow_items": [],
+            }
+
+        serialized = serialize_item(item, planned_date)
+
+        if planned_date < today:
+            family_digests[family_id]["overdue_items"].append(
+                serialized
+            )
+
+        elif planned_date == today:
+            family_digests[family_id]["today_items"].append(
+                serialized
+            )
+
+        elif planned_date == tomorrow:
+            family_digests[family_id]["tomorrow_items"].append(
+                serialized
+            )
+
+    sent_count = 0
+
+    # Відправляємо дайджести кожному зареєстрованому учаснику.
+    for family_id, digest in family_digests.items():
+
+        # Не відправляємо порожній дайджест.
+        all_items = (
+            digest["overdue_items"]
+            + digest["today_items"]
+            + digest["tomorrow_items"]
         )
 
-        # Майбутні покупки поки не потребують листа.
-        if planned_date > today:
+        if not all_items:
             continue
 
-        # Без email одержувача відправлення неможливе.
-        if not item.created_by_email:
-            continue
+        members = (
+            db.query(models.FamilyMemberCacheModel)
+            .filter(
+                models.FamilyMemberCacheModel.family_id == family_id,
+                models.FamilyMemberCacheModel.email.isnot(None),
+                models.FamilyMemberCacheModel.email != "",
+                models.FamilyMemberCacheModel.has_google_oauth.is_(True),
+            )
+            .all()
+        )
 
-        # Не надсилаємо повторно протягом дня.
-        if item.last_email_reminder_date == today:
-            continue
+        for member in members:
+            recipient_email = member.email.strip()
 
-        overdue = planned_date < today
+            if not recipient_email:
+                continue
 
-        try:
-            sender(
-                recipient_email=item.created_by_email,
-                item_name=item.name,
-                quantity=item.quantity,
-                planned_date=planned_date,
-                overdue=overdue
+            # Перевіряємо, чи вже відправляли лист сьогодні.
+            existing_log = (
+                db.query(models.ReminderEmailLogModel)
+                .filter(
+                    models.ReminderEmailLogModel.family_id == family_id,
+                    models.ReminderEmailLogModel.recipient_email
+                    == recipient_email,
+                    models.ReminderEmailLogModel.reminder_date == today,
+                )
+                .first()
             )
 
-            # Фіксуємо дату тільки після успішної
-            # передачі листа SMTP-серверу.
-            item.last_email_reminder_date = today
+            if existing_log:
+                continue
 
-            db.commit()
+            try:
+                result = sender(
+                    recipient_email=recipient_email,
+                    overdue_items=digest["overdue_items"],
+                    today_items=digest["today_items"],
+                    tomorrow_items=digest["tomorrow_items"],
+                    today=today,
+                )
 
-            sent_count += 1
+                if result is False:
+                    logger.warning(
+                        "Digest was not sent to %s",
+                        recipient_email,
+                    )
+                    continue
 
-            logger.info(
-                "Reminder email sent for shopping item ID=%s",
-                item.id
-            )
+                # Записуємо тільки після успішної відправки.
+                log_entry = models.ReminderEmailLogModel(
+                    family_id=family_id,
+                    recipient_email=recipient_email,
+                    reminder_date=today,
+                )
 
-        except Exception:
-            db.rollback()
+                db.add(log_entry)
+                db.commit()
 
-            logger.exception(
-                "Failed to send reminder for shopping item ID=%s",
-                item.id
-            )
+                sent_count += 1
+
+                logger.info(
+                    "Daily digest sent to %s for family %s",
+                    recipient_email,
+                    family_id,
+                )
+
+            except Exception:
+                db.rollback()
+
+                logger.exception(
+                    "Could not send daily digest to %s",
+                    recipient_email,
+                )
 
     return sent_count

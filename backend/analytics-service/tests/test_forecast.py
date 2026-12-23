@@ -1,3 +1,4 @@
+
 from app.models import ExpenseReportModel
 
 
@@ -12,7 +13,8 @@ def test_forecast_without_reports(client, auth_headers):
     result = response.json()
 
     assert result["period"] == "Наступний місяць"
-    assert result["predicted_amount"] == 10500.0
+    assert result["predicted_amount"] is None
+    assert "Недостатньо даних" in result["basis_description"]
 
 
 def test_forecast_with_one_report(client, db, auth_headers):
@@ -23,7 +25,6 @@ def test_forecast_with_one_report(client, db, auth_headers):
             total_spent=8000
         )
     )
-
     db.commit()
 
     response = client.get(
@@ -35,7 +36,8 @@ def test_forecast_with_one_report(client, db, auth_headers):
 
     result = response.json()
 
-    assert result["predicted_amount"] == 8400.0
+    assert result["predicted_amount"] is None
+    assert "Недостатньо даних" in result["basis_description"]
 
 
 def test_forecast_with_multiple_reports(client, db, auth_headers):
@@ -51,7 +53,6 @@ def test_forecast_with_multiple_reports(client, db, auth_headers):
             total_spent=12000
         )
     ])
-
     db.commit()
 
     response = client.get(
@@ -63,11 +64,8 @@ def test_forecast_with_multiple_reports(client, db, auth_headers):
 
     result = response.json()
 
-    # Середнє: (10000 + 12000) / 2 = 11000
-    # Тренд: 12000 / 10000 = 1.2
-    # Прогноз: 11000 * ((1.2 + 1) / 2) = 12100
-
-    assert result["predicted_amount"] == 12100.0
+    assert result["predicted_amount"] == 11200.0
+    assert "зваженого середнього" in result["basis_description"]
 
 
 def test_forecast_ignores_other_families(client, db, auth_headers):
@@ -93,7 +91,6 @@ def test_forecast_ignores_other_families(client, db, auth_headers):
             total_spent=60000
         )
     ])
-
     db.commit()
 
     response = client.get(
@@ -102,7 +99,7 @@ def test_forecast_ignores_other_families(client, db, auth_headers):
     )
 
     assert response.status_code == 200
-    assert response.json()["predicted_amount"] == 12100.0
+    assert response.json()["predicted_amount"] == 11200.0
 
 
 def test_forecast_require_authentication(client):

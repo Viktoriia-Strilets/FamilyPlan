@@ -1,5 +1,6 @@
+
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Optional
+from typing import Optional, List
 
 
 class ReportCreate(BaseModel):
@@ -28,7 +29,15 @@ class CategoryStatResponse(BaseModel):
     percentage: float
 
 
+class CategoryForecastResponse(BaseModel):
+    category: str
+    predicted_amount: float
+
+
 class ForecastResponse(BaseModel):
     period: str
-    predicted_amount: float
+    predicted_amount: Optional[float] = None
+    categories: List[CategoryForecastResponse] = Field(
+        default_factory=list
+    )
     basis_description: str

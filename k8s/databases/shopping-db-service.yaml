@@ -1,0 +1,17 @@
+# ==========================================
+# SHOPPING DATABASE
+# ==========================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: shopping-db
+  namespace: familyplan
+spec:
+  type: ClusterIP
+  selector:
+    app: shopping-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432

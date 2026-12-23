@@ -1,5 +1,5 @@
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from jose import jwt
@@ -31,7 +31,7 @@ def create_access_token(
 ):
     to_encode = data.copy()
 
-    expire = datetime.utcnow() + (
+    expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=15)
     )
 
@@ -41,4 +41,21 @@ def create_access_token(
         to_encode,
         SECRET_KEY,
         algorithm=ALGORITHM
+    )
+
+
+def create_user_access_token(user):
+    """Create the canonical access token shared by all services."""
+    from datetime import timedelta
+    from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES
+
+    return create_access_token(
+        data={
+            "sub": user.email,
+            "user_id": user.id,
+            "username": user.username,
+            "role": user.role,
+            "family_id": user.family_id,
+        },
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
     )

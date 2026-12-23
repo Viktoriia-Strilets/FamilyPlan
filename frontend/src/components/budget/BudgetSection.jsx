@@ -4,10 +4,12 @@ import {
   getFamilyBudgets,
   saveBudget,
   updateBudget,
+  updateBudgetCategories,
   deleteBudget,
   addExpenseOrPlan,
   updateExpenseOrPlan,
   deleteExpenseOrPlan,
+  addPlannedPurchaseToShopping,
 } from '../../api/budgetService';
 
 const money = value => `${Number(value || 0).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} ₴`;
@@ -21,11 +23,25 @@ const getLocalDate = () => {
     .slice(0, 10);
 };
 
+const BUDGET_CATEGORIES = [
+  'Продукти',
+  'Побутова хімія',
+  'Дім',
+  'Комунальні послуги',
+  'Транспорт',
+  'Здоров’я',
+  'Освіта',
+  'Розваги',
+  'Одяг',
+  'Техніка',
+];
+
 export default function BudgetSection({ user }) {
   const [budgets, setBudgets] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [syncingExpenseId, setSyncingExpenseId] = useState(null);
   const [error, setError] = useState('');
   const [budgetForm, setBudgetForm] = useState({ total_planned_budget: '', start_date: '', end_date: '', currency: 'UAH' });
   const [editingBudget, setEditingBudget] = useState(null);
@@ -34,15 +50,66 @@ export default function BudgetSection({ user }) {
       amount: '',
       category: 'Продукти',
       date: getLocalDate(),
+      entry_type: 'expense',
+      quantity: '1',
     });
   const [editingExpense, setEditingExpense] = useState(null);
-
+  const [categoryForm, setCategoryForm] = useState({});
+  const [isCategoryBudgetOpen, setIsCategoryBudgetOpen] = useState(false);
+  
   const isHead = user?.role === 'head';
   const isAllPeriods = selectedId === 'all';
 
   const selected = isAllPeriods
     ? null
     : budgets.find(b => String(b.id) === String(selectedId)) || budgets[0];
+
+  const categoryBudgets = isAllPeriods
+    ? BUDGET_CATEGORIES.concat('Інше').map(category => {
+        const items = budgets.flatMap(b =>
+          (b.category_budgets || []).filter(
+            item => item.category === category
+          )
+        );
+
+        return {
+          category,
+          planned_amount: items.reduce(
+            (sum, item) => sum + Number(item.planned_amount || 0), 0
+          ),
+          spent: items.reduce(
+            (sum, item) => sum + Number(item.spent || 0), 0
+          ),
+          planned_expenses: items.reduce(
+            (sum, item) => sum + Number(item.planned_expenses || 0), 0
+          ),
+          remaining_budget: items.reduce(
+            (sum, item) => sum + Number(item.remaining_budget || 0), 0
+          ),
+        };
+      })
+    : selected?.category_budgets || [];
+
+  useEffect(() => {
+    if (!selected) {
+      setCategoryForm({});
+      return;
+    }
+
+    const values = {};
+
+    BUDGET_CATEGORIES.forEach(category => {
+      const item = (selected.category_budgets || []).find(
+        x => x.category === category
+      );
+
+      values[category] = item
+        ? String(item.planned_amount)
+        : '0';
+    });
+
+    setCategoryForm(values);
+  }, [selected?.id, selected?.category_budgets]);
 
   const allExpenses = budgets.flatMap(budget =>
     (budget.expenses || []).map(expense => ({
@@ -111,7 +178,50 @@ export default function BudgetSection({ user }) {
     finally { setBusy(false); }
   };
 
-    const startEdit = budget => {
+
+  const submitCategoryBudgets = async e => {
+    e.preventDefault();
+
+    if (!selected) {
+      setError('Спочатку виберіть бюджетний період.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+
+    try {
+      const categories = BUDGET_CATEGORIES.map(category => ({
+        category,
+        planned_amount: Number(categoryForm[category] || 0),
+      }));
+
+      const totalAllocated = categories.reduce(
+        (sum, item) => sum + item.planned_amount,
+        0
+      );
+
+      if (categories.some(item => item.planned_amount < 0)) {
+        throw new Error('Ліміт категорії не може бути від’ємним.');
+      }
+
+      if (totalAllocated > Number(selected.total_planned_budget) + 0.000001) {
+        throw new Error(
+          'Сума лімітів категорій не може перевищувати загальний бюджет.'
+        );
+      }
+
+      await updateBudgetCategories(selected.id, categories);
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+
+  const startEdit = budget => {
       setEditingBudget(budget);
 
       setBudgetForm({
@@ -123,7 +233,7 @@ export default function BudgetSection({ user }) {
 
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    const startEditExpense = item => {
+  const startEditExpense = item => {
     setEditingExpense(item);
 
     setExpenseForm({
@@ -131,6 +241,8 @@ export default function BudgetSection({ user }) {
       amount: String(item.amount || ''),
       category: item.category || 'Продукти',
       date: dateInput(item.date),
+      entry_type: item.entry_type || 'expense',
+      quantity: String(item.quantity || 1),
     });
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -148,9 +260,11 @@ export default function BudgetSection({ user }) {
         amount: Number(expenseForm.amount),
         category: expenseForm.category || 'Загальні',
         date: `${expenseForm.date}T12:00:00`,
-        is_planned: editingExpense
-          ? Number(editingExpense.is_planned)
+        entry_type: expenseForm.entry_type,
+        quantity: expenseForm.entry_type === 'purchase'
+          ? Number(expenseForm.quantity)
           : 1,
+        is_planned: 1,
       };
 
       if (editingExpense) {
@@ -164,6 +278,8 @@ export default function BudgetSection({ user }) {
         amount: '',
         category: 'Продукти',
         date: getLocalDate(),
+        entry_type: 'expense',
+        quantity: '1',
       });
 
       setEditingExpense(null);
@@ -301,12 +417,14 @@ export default function BudgetSection({ user }) {
             </p>
           </div><span className="panel-icon">↗</span></div>
           <form className="form-stack" onSubmit={submitExpense}>
+            <label>Тип плану<select value={expenseForm.entry_type} disabled={!!editingExpense} onChange={e => setExpenseForm(v => ({ ...v, entry_type: e.target.value, quantity: '1' }))}><option value="expense">Звичайна запланована витрата</option><option value="purchase">Покупка товару для Shopping</option></select></label>
             <label>Назва витрати<input value={expenseForm.title} onChange={e => setExpenseForm(v => ({ ...v, title: e.target.value }))} placeholder="Наприклад, продукти" required /></label>
             <div className="form-two-columns">
-              <label>Сума<input type="number" min="0.01" step="0.01" value={expenseForm.amount} onChange={e => setExpenseForm(v => ({ ...v, amount: e.target.value }))} required /></label>
+              <label>{expenseForm.entry_type === 'purchase' ? 'Орієнтовна ціна за одиницю' : 'Сума'}<input type="number" min="0.01" step="0.01" value={expenseForm.amount} onChange={e => setExpenseForm(v => ({ ...v, amount: e.target.value }))} required /></label>
               <label>Дата<input type="date" value={expenseForm.date} onChange={e => setExpenseForm(v => ({ ...v, date: e.target.value }))} required /></label>
             </div>
-            <label>Категорія<select value={expenseForm.category} onChange={e => setExpenseForm(v => ({ ...v, category: e.target.value }))}>{['Продукти','Комунальні послуги','Транспорт','Здоров’я','Освіта','Розваги','Одяг','Інше'].map(x => <option key={x}>{x}</option>)}</select></label>
+            {expenseForm.entry_type === 'purchase' && <label>Кількість товару<input type="number" min="1" step="1" value={expenseForm.quantity} onChange={e => setExpenseForm(v => ({ ...v, quantity: e.target.value }))} required /></label>}
+            <label>Категорія<select value={expenseForm.category} onChange={e => setExpenseForm(v => ({ ...v, category: e.target.value }))}>{['Продукти','Побутова хімія','Дім','Комунальні послуги','Транспорт','Здоров’я','Освіта','Розваги','Одяг','Техніка','Інше'].map(x => <option key={x}>{x}</option>)}</select></label>
             <button className="button button-primary" disabled={busy || !budgets.length}>
               {busy
                 ? 'Збереження…'
@@ -325,7 +443,9 @@ export default function BudgetSection({ user }) {
                   title: '',
                   amount: '',
                   category: 'Продукти',
-                  date: new Date().toISOString().slice(0, 10),
+                  date: getLocalDate(),
+                  entry_type: 'expense',
+                  quantity: '1',
                 });
               }}
             >
@@ -339,118 +459,156 @@ export default function BudgetSection({ user }) {
 
       {(selected || isAllPeriods) && (
         <section className="panel">
-          <div className="panel-heading">
+          <div className="panel-heading"><div><h2>Витрати та плани</h2><p>Фактичні витрати й заплановані операції за вибраний період.</p></div><span className="count-pill">{displayedExpenses.length}</span></div>
+          {displayedExpenses.length === 0 ? <div className="empty-state">За цей період витрат і планів поки немає.</div> : (
+            <div className="shopping-items">
+              {[...displayedExpenses].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0)).map(item => {
+                const planned = Number(item.is_planned) === 1;
+                const isPurchase = item.entry_type === 'purchase';
+                return <article className="shopping-item" key={item.id}>
+                  <div className="shopping-item-main"><span className="item-check">{planned ? '◷' : '✓'}</span><div><strong>{item.title}</strong><div className="item-meta"><span>{item.category || 'Загальні'}</span><span>{dateInput(item.date)}</span><span>{isPurchase ? `Покупка · ${item.quantity || 1} шт.` : planned ? 'План' : 'Фактична витрата'}</span></div></div></div>
+                  <div className="shopping-item-price">
+                    <strong>
+                      {money(
+                        Number(item.amount || 0) *
+                        (isPurchase ? Number(item.quantity || 1) : 1)
+                      )}
+                    </strong>
+
+                    <small>
+                      {planned
+                        ? (isPurchase ? 'Орієнтовна сума · Заплановано' : 'Заплановано')
+                        : (isPurchase ? 'Фактична сума покупки' : 'Витрачено')}
+                    </small>
+                  </div>
+                  <div className="shopping-item-actions">
+                    {planned && <>
+                      {isPurchase && !item.shopping_item_id && <button className="button button-secondary button-small" disabled={busy || syncingExpenseId === item.id} onClick={async () => { setSyncingExpenseId(item.id); setError(''); try { await addPlannedPurchaseToShopping(item.id); await load(); } catch (e) { setError(e.message); } finally { setSyncingExpenseId(null); } }}>{syncingExpenseId === item.id ? 'Надсилання…' : 'До Shopping'}</button>}
+                      {isPurchase && item.shopping_item_id && <span className="status-pill done">У Shopping</span>}
+                      <button className="icon-button" title="Редагувати план" onClick={() => startEditExpense(item)}>✎</button>
+                      <button className="icon-button danger-text" title="Видалити план" disabled={busy} onClick={async () => { if (window.confirm(`Видалити план «${item.title}»?`)) { try { await deleteExpenseOrPlan(item.id); if (editingExpense?.id === item.id) setEditingExpense(null); await load(); } catch (e) { setError(e.message); } } }}>×</button>
+                    </>}
+                  </div>
+                </article>;
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {(selected || isAllPeriods) && (
+        <section className="panel">
+          <button
+            type="button"
+            className="panel-heading category-budget-toggle"
+            onClick={() => setIsCategoryBudgetOpen(open => !open)}
+            aria-expanded={isCategoryBudgetOpen}
+          >
             <div>
-              <h2>Витрати та плани</h2>
+              <h2>Бюджет за категоріями</h2>
               <p>
                 {isAllPeriods
-                  ? 'Записи за всі бюджетні періоди.'
-                  : 'Записи обраного бюджетного періоду.'}
+                  ? 'Сумарні ліміти та витрати за всі періоди.'
+                  : 'Контроль запланованих сум і фактичних витрат.'}
               </p>
             </div>
-            <span className="count-pill">{displayedExpenses.length}</span>
-          </div>
 
-          {!displayedExpenses.length ? (
-            <p className="empty-state">
-              У цьому періоді поки немає витрат.
-            </p>
-          ) : (
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Назва</th>
-                    <th>Категорія</th>
-                    <th>Дата</th>
-                    {isAllPeriods && <th>Бюджетний період</th>}
-                    <th>Тип</th>
-                    <th>Сума</th>
-                    <th />
-                  </tr>
-                </thead>
+            <span className="category-budget-arrow">
+              {isCategoryBudgetOpen ? '▲' : '▼'}
+            </span>
+          </button>
+          {isCategoryBudgetOpen && (
+            <>
+              {!isAllPeriods && isHead && (
+                <form className="form-stack" onSubmit={submitCategoryBudgets}>
+                  <div className="category-budget-grid">
+                    {BUDGET_CATEGORIES.map(category => (
+                      <label key={category}>
+                        {category}
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={categoryForm[category] ?? '0'}
+                          onChange={e =>
+                            setCategoryForm(current => ({
+                              ...current,
+                              [category]: e.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
 
-                <tbody>
-                  {displayedExpenses.map(item => (
-                    <tr key={item.id}>
-                      <td>
-                        <strong>{item.title}</strong>
+                  <div className="panel-title-row">
+                    <span>Загальний бюджет</span>
+                    <strong>{money(selected.total_planned_budget)}</strong>
+                  </div>
 
-                        <small className="table-subtitle">
-                          {item.username || 'Учасник родини'}
-                        </small>
-
-                        {item.source_purchase_id != null && (
-                          <small className="table-subtitle">
-                            Автоматично зі списку покупок
-                          </small>
-                        )}
-                      </td>
-
-                      <td>{item.category || 'Загальні'}</td>
-
-                      <td>
-                        {item.date
-                          ? new Date(item.date).toLocaleDateString('uk-UA')
-                          : '—'}
-                      </td>
-
-                      {isAllPeriods && (
-                        <td>
-                          {dateInput(item.budgetStartDate)} —{' '}
-                          {dateInput(item.budgetEndDate)}
-                        </td>
+                  <div className="panel-title-row">
+                    <span>Розподілено вручну</span>
+                    <strong>
+                      {money(
+                        BUDGET_CATEGORIES.reduce(
+                          (sum, category) =>
+                            sum + Number(categoryForm[category] || 0),
+                          0
+                        )
                       )}
+                    </strong>
+                  </div>
 
-                      <td>
-                        <span
-                          className={`status-pill ${
-                            item.is_planned ? 'planned' : 'done'
-                          }`}
-                        >
-                          {item.is_planned ? 'Заплановано' : 'Фактична'}
-                        </span>
-                      </td>
+                  <div className="panel-title-row">
+                    <span>Автоматично для «Інше»</span>
+                    <strong>
+                      {money(
+                        Number(selected.total_planned_budget || 0) -
+                        BUDGET_CATEGORIES.reduce(
+                          (sum, category) =>
+                            sum + Number(categoryForm[category] || 0),
+                          0
+                        )
+                      )}
+                    </strong>
+                  </div>
 
-                      <td className="amount-cell">
-                        {money(item.amount)}
-                      </td>
+                  <button
+                    className="button button-primary"
+                    disabled={busy}
+                  >
+                    {busy ? 'Збереження…' : 'Зберегти ліміти категорій'}
+                  </button>
+                </form>
+              )}
 
-                      <td>
-                        {Boolean(item.is_planned) && item.source_purchase_id == null && (
-                          <button
-                            className="icon-button"
-                            title="Редагувати витрату"
-                            onClick={() => startEditExpense(item)}
-                          >
-                            ✎
-                          </button>
-                        )}
-
-                        {item.source_purchase_id == null && (
-                          <button
-                            className="icon-button danger-text"
-                            title="Видалити"
-                            onClick={async () => {
-                              if (window.confirm('Видалити цей запис?')) {
-                                try {
-                                  await deleteExpenseOrPlan(item.id);
-                                  await load();
-                                } catch (e) {
-                                  setError(e.message);
-                                }
-                              }
-                            }}
-                          >
-                            ×
-                          </button>
-                        )}
-                      </td>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Категорія</th>
+                      <th>Ліміт</th>
+                      <th>Витрачено</th>
+                      <th>Заплановано</th>
+                      <th>Залишок</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {categoryBudgets.map(item => (
+                      <tr key={item.category}>
+                        <td><strong>{item.category}</strong></td>
+                        <td>{money(item.planned_amount)}</td>
+                        <td>{money(item.spent)}</td>
+                        <td>{money(item.planned_expenses)}</td>
+                        <td className="amount-cell">
+                          {money(item.remaining_budget)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </section>
       )}

@@ -1,5 +1,5 @@
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Column,
@@ -18,14 +18,18 @@ class FamilyModel(Base):
     __tablename__ = "families"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True)
+    name = Column(String, nullable=False, index=True)
     invite_code = Column(String, unique=True, index=True)
 
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc)
+    )
+
     last_activity_at = Column(
-        DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc)
     )
 
     users = relationship(
@@ -54,6 +58,13 @@ class UserModel(Base):
         "FamilyModel",
         back_populates="users"
     )
+
+    oauth_accounts = relationship(
+        "OAuthAccountModel",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True
+    )
     @property
     def has_password(self):
         return bool(self.password_hash)
@@ -74,7 +85,10 @@ class OAuthAccountModel(Base):
     provider = Column(String, nullable=False)
     provider_user_id = Column(String, nullable=False)
     email = Column(String, nullable=True)
-    user = relationship("UserModel", backref="oauth_accounts")
+    user = relationship(
+        "UserModel",
+        back_populates="oauth_accounts"
+    )
 
 
     __table_args__ = (

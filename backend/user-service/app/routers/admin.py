@@ -7,6 +7,7 @@ from app.models import UserModel
 from app.core.dependencies import get_current_user
 from app.services import admin_service
 
+from app import schemas
 
 router = APIRouter(
     prefix="/admin",
@@ -22,7 +23,10 @@ def require_admin(current_user: UserModel):
         )
 
 
-@router.get("/families")
+@router.get(
+    "/families",
+    response_model=list[schemas.FamilyAdminResponse]
+)
 def get_families_for_admin(
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
